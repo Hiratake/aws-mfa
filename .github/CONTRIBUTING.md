@@ -41,13 +41,13 @@
 このプロジェクトでは、パッケージマネージャーに [pnpm](https://pnpm.io/ja/) を採用しています。  
 `npm` や `yarn` を使用している場合は、ご変更ください。
 
-[Volta](https://volta.sh/) を使用している場合、このプロジェクトで使用している `Node.js` のバージョンへ自動的に切り替わる場合があります。
-
-パッケージマネージャーの準備ができたら、以下の手順で環境構築を行ってください。
+開発用の Node.js と pnpm は [mise](https://mise.jdx.dev/) で管理します。バージョンは [mise.toml](../mise.toml) で指定しています。
 
 1. リポジトリを [Fork](https://docs.github.com/ja/github/getting-started-with-github/fork-a-repo) し、ローカルへ [clone](https://docs.github.com/ja/github/creating-cloning-and-archiving-repositories/cloning-a-repository) します。
-2. `pnpm install` を実行し、必要なパッケージをインストールします。
-3. 開発を開始します。
+2. mise をインストールしてシェルで有効化し、リポジトリのルートで `mise install` を実行します。
+3. `pnpm install` を実行し、必要なパッケージをインストールします。
+
+シェルで mise を有効化していない場合は、`mise exec -- pnpm install` のように `mise exec --` を付けて実行できます。
 
 ### Linter and Formatter
 
