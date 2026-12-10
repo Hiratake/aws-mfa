@@ -4,4 +4,8 @@ allowBuilds:
 
 minimumReleaseAge: 7200 # 5 days
 
+overrides:
+  # 6.5 系の TypeScript ピア依存で npm audit signatures が失敗します。
+  unbuild>rollup-plugin-dts: 6.4.1
+
 saveExact: true
