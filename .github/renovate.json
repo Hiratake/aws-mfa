@@ -1,14 +1,22 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "dependencyDashboard": false,
-  "extends": ["config:base", "group:allNonMajor"],
-  "ignoreDeps": ["node"],
-  "labels": ["🤖dependencies"],
-  "packageRules": [
-    {
-      "depTypeList": ["peerDependencies"],
-      "enabled": false
-    }
+  "extends": [
+    "config:recommended",
+    "group:allNonMajor",
+    "schedule:weekly",
+    ":maintainLockFilesWeekly"
   ],
-  "rangeStrategy": "bump"
+  "ignoreDeps": ["node"],
+  "packageRules": [
+    { "matchDatasources": ["npm"], "minimumReleaseAge": "5 days" },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action", "workflow"],
+      "minimumReleaseAge": "5 days"
+    },
+    { "matchDepTypes": ["peerDependencies"], "enabled": false }
+  ],
+  "postUpdateOptions": ["pnpmDedupe"],
+  "rangeStrategy": "bump",
+  "timezone": "Asia/Tokyo"
 }
