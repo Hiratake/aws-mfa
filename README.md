@@ -11,7 +11,7 @@ AWS の多要素認証（MFA）で取得した一時認証情報を管理する�
 Node.js 24 以降が必要です。次のコマンドでインストールします。
 
 ```sh
-$ npm install -g @hiratake/aws-mfa
+npm install -g @hiratake/aws-mfa
 ```
 
 ## ✨ Usage
