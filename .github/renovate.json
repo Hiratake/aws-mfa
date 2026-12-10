@@ -6,6 +6,10 @@
   "labels": ["🤖dependencies"],
   "packageRules": [
     {
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "5 days"
+    },
+    {
       "depTypeList": ["peerDependencies"],
       "enabled": false
     }
