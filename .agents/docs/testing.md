@@ -2,7 +2,9 @@
 
 ## 既存の検証コマンド
 
-現時点では自動テスト用のスクリプトはありません。[CI](../../.github/workflows/ci.yaml) は Node.js 22 で以下のコマンドを実行します。コードを変更したときは、同じコマンドで確認します。
+現時点では自動テスト用のスクリプトはありません。ローカルでは、リポジトリのルートで `mise install` を実行し、[mise.toml](../../mise.toml) で指定した Node.js と pnpm を用意します。その後、`pnpm install` で依存関係をインストールします。シェルで mise を有効化していない場合は、`mise exec -- pnpm install` のように各コマンドに `mise exec --` を付けて実行します。
+
+[CI](../../.github/workflows/ci.yaml) は Node.js 22 で以下のコマンドを実行します。コードを変更したときは、同じコマンドで確認します。
 
 ```sh
 pnpm lint

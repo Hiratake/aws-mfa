@@ -19,10 +19,11 @@
 
 ## Commands
 
-Node.js と pnpm の開発用バージョンは [package.json](./package.json) の `volta.node` と `packageManager` を参照してください。CI は Node.js 22 を使用します。
+Node.js と pnpm の開発用バージョンは [mise.toml](./mise.toml) に固定しています。CI は Node.js 22 と [package.json](./package.json) の `packageManager` で指定した pnpm を使用します。
 
 | コマンド | 用途 |
 | :-- | :-- |
+| `mise install` | 開発用の Node.js と pnpm をインストールする |
 | `pnpm install` | 開発に必要な依存関係をインストールする |
 | `pnpm lint` | ESLint でコードを検査する |
 | `pnpm typecheck` | TypeScript の型を検査する |
