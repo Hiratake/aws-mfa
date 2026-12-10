@@ -1,7 +1,7 @@
-minimumReleaseAge: 7200 # 5 days
-
 allowBuilds:
   esbuild: true
   lefthook: true
+
+minimumReleaseAge: 7200 # 5 days
 
 saveExact: true
