@@ -4,11 +4,11 @@
 ![version](https://img.shields.io/npm/v/%40hiratake%2Faws-mfa)
 ![license](https://img.shields.io/npm/l/%40hiratake%2Faws-mfa)
 
-AWS MFA credential management tool.
+AWS の多要素認証（MFA）で取得した一時認証情報を管理するツールです。
 
 ## 🚀 Installation
 
-Run the following command:
+Node.js 24 以降が必要です。次のコマンドでインストールします。
 
 ```sh
 $ npm install -g @hiratake/aws-mfa
@@ -16,18 +16,18 @@ $ npm install -g @hiratake/aws-mfa
 
 ## ✨ Usage
 
-To use this tool, you need to:
+事前に AWS CLI をセットアップします。
 
-1. Install the AWS CLI.
-2. Configure your AWS credentials using the [`aws configure`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html) command, providing your Access Key ID and Secret Access Key.
+1. AWS CLI をインストールします。
+2. [`aws configure`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html) を実行し、アクセスキー ID とシークレットアクセスキーを設定します。
 
-Once the AWS CLI is configured, follow these steps to use this tool:
+設定が完了したら、次の手順で一時認証情報を取得します。
 
-1. Run the command: `aws-mfa`
-2. Select your profile.
-3. Enter your MFA code.
-4. A new profile `(e.g., your-profile-mfa)` is created.
-5. Use it: `aws --profile [your-profile]-mfa [command]`
+1. `aws-mfa` を実行します。
+2. 使用する AWS プロファイルを選択します。
+3. MFA コードを入力します。
+4. 一時認証情報が、元のプロファイル名に `-mfa` を付けたプロファイル（例 `your-profile-mfa`）に保存されます。
+5. AWS CLI のコマンドを実行するときに、`aws --profile [your-profile]-mfa [command]` のように作成されたプロファイルを指定します。
 
 ## 📃 License
 
