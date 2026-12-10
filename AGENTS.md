@@ -15,7 +15,7 @@
 | `src/mfa.ts` | プロファイルの選択、対話入力、AWS STS での認証、プロファイルへの保存 |
 | `src/types/index.ts` | `MFAOptions` と `MFAReturn` の型定義 |
 | `src/utils/index.ts` | AWS CLI の呼び出しに使う子プロセス実行処理 |
-| `build.config.mts` | CLI とライブラリのビルド設定 |
+| `tsdown.config.mts` | CLI とライブラリのビルド設定 |
 
 ## Commands
 
