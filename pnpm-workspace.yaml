@@ -1,3 +1,7 @@
-onlyBuiltDependencies:
-  - esbuild
-  - lefthook
+minimumReleaseAge: 7200 # 5 days
+
+allowBuilds:
+  esbuild: true
+  lefthook: true
+
+saveExact: true

@@ -19,7 +19,7 @@
 
 ## Commands
 
-Node.js と pnpm の開発用バージョンは [mise.toml](./mise.toml) に固定しています。CI は Node.js 22 と [package.json](./package.json) の `packageManager` で指定した pnpm を使用します。
+Node.js と pnpm の開発用バージョンは [mise.toml](./mise.toml) に固定しています。[CI](./.github/workflows/ci.yaml) は `pnpm/setup` で Node.js 26 と [package.json](./package.json) の `packageManager` で指定した pnpm をセットアップします。
 
 | コマンド | 用途 |
 | :-- | :-- |
