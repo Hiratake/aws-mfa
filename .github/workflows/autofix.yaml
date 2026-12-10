@@ -20,23 +20,18 @@ jobs:
         os: [ubuntu-latest]
         node: [26]
     timeout-minutes: 10
-
     steps:
       - name: Checkout
-        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
-
-      - name: Setup pnpm and Node.js
+        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - name: Setup pnpm
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           runtime: node@${{ matrix.node }}
           require-lockfile: true
           cache: true
-
       - name: Run lint fix
         run: pnpm lint:fix
-
       - name: Run format
         run: pnpm format
-
       - name: Autofix
-        uses: autofix-ci/action@7a166d7532b277f34e16238930461bf77f9d7ed8
+        uses: autofix-ci/action@7a166d7532b277f34e16238930461bf77f9d7ed8 # v1.3.3
