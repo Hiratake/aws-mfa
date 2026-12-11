@@ -55,25 +55,16 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** AWS STS による一時的な認証情報 */
   const token = await getToken(profile, serialNumber, code)
 
-  if (
-    token.AccessKeyId &&
-    token.SecretAccessKey &&
-    token.SessionToken &&
-    token.Expiration
-  ) {
-    await exec(
-      `aws configure set aws_access_key_id "${token.AccessKeyId}" --profile "${mfaProfile}"`,
-    )
-    await exec(
-      `aws configure set aws_secret_access_key "${token.SecretAccessKey}" --profile "${mfaProfile}"`,
-    )
-    await exec(
-      `aws configure set aws_session_token "${token.SessionToken}" --profile "${mfaProfile}"`,
-    )
-    await exec(`aws configure set region "${region}" --profile "${mfaProfile}"`)
-    await exec(`aws configure set output json --profile "${mfaProfile}"`)
-  } else {
-    throw new Error('Failed to get temporary credentials.')
+  for (const [key, value] of Object.entries({
+    aws_access_key_id: token.AccessKeyId,
+    aws_secret_access_key: token.SecretAccessKey,
+    aws_session_token: token.SessionToken,
+    region,
+    output: 'json',
+  })) {
+    await exec(['configure', 'set', key, value, '--profile', mfaProfile], {
+      allowStderr: true,
+    })
   }
 
   return { profile: mfaProfile, expiration: token.Expiration }
@@ -84,10 +75,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
  * @returns ~/.aws/credentials に設定されているプロファイルの配列
  */
 const getProfiles = async () => {
-  const { stderr, stdout } = await exec('aws configure list-profiles')
-  if (stderr) {
-    throw new Error(stderr)
-  }
+  const stdout = await exec(['configure', 'list-profiles'])
   return stdout
     .split('\n')
     .filter((profile) => profile)
@@ -124,12 +112,7 @@ const resolveRegion = async (
     if (!input) {
       throw new Error('Invalid region.')
     }
-    const { stderr } = await exec(
-      `aws configure set region "${input}" --profile "${profile}"`,
-    )
-    if (stderr) {
-      throw new Error(stderr)
-    }
+    await exec(['configure', 'set', 'region', input, '--profile', profile])
     return input.trim()
   }
 }
@@ -140,12 +123,15 @@ const resolveRegion = async (
  * @returns 設定済みのリージョン
  */
 const getRegion = async (profile: MFAOptions['profile']): Promise<string> => {
-  const { stderr, stdout } = await exec(
-    `aws configure get region --profile "${profile}" --output text`,
-  )
-  if (stderr) {
-    throw new Error(stderr)
-  }
+  const stdout = await exec([
+    'configure',
+    'get',
+    'region',
+    '--profile',
+    profile,
+    '--output',
+    'text',
+  ])
   return stdout.trim()
 }
 
@@ -168,12 +154,7 @@ const resolveMFASerialNumber = async (
     if (!/^arn:aws:iam::\d{12}:mfa\//.test(input)) {
       throw new Error('Invalid MFA serial number.')
     }
-    const { stderr } = await exec(
-      `aws configure set mfa_serial "${input}" --profile "${profile}"`,
-    )
-    if (stderr) {
-      throw new Error(stderr)
-    }
+    await exec(['configure', 'set', 'mfa_serial', input, '--profile', profile])
     return input.trim()
   }
 }
@@ -186,12 +167,13 @@ const resolveMFASerialNumber = async (
 const getMFASerialNumber = async (
   profile: MFAOptions['profile'],
 ): Promise<string> => {
-  const { stderr, stdout } = await exec(
-    `aws configure get mfa_serial --profile "${profile}"`,
-  )
-  if (stderr) {
-    throw new Error(stderr)
-  }
+  const stdout = await exec([
+    'configure',
+    'get',
+    'mfa_serial',
+    '--profile',
+    profile,
+  ])
   return stdout.trim()
 }
 
@@ -206,17 +188,44 @@ const getToken = async (
   profile: MFAOptions['profile'],
   serialNumber: string,
   code: string,
-): Promise<{
-  AccessKeyId: string
-  SecretAccessKey: string
-  SessionToken: string
-  Expiration: string
-}> => {
-  const { stderr, stdout } = await exec(
-    `aws sts get-session-token --serial-number "${serialNumber}" --token-code "${code}" --query "Credentials" --profile "${profile}" --output json`,
-  )
-  if (stderr) {
-    throw new Error(stderr)
+) => {
+  const stdout = await exec([
+    'sts',
+    'get-session-token',
+    '--serial-number',
+    serialNumber,
+    '--token-code',
+    code,
+    '--query',
+    'Credentials',
+    '--profile',
+    profile,
+    '--output',
+    'json',
+  ])
+  /** AWS CLI の応答を、エラーに応答本文が含まれないように読み取る */
+  let token: unknown
+  try {
+    token = JSON.parse(stdout)
+  } catch {
+    throw new Error('Failed to read temporary credentials.')
   }
-  return JSON.parse(stdout)
+  if (!token || typeof token !== 'object') {
+    throw new Error('Failed to get temporary credentials.')
+  }
+  const { AccessKeyId, SecretAccessKey, SessionToken, Expiration } =
+    token as Record<string, unknown>
+  if (
+    typeof AccessKeyId !== 'string' ||
+    !AccessKeyId ||
+    typeof SecretAccessKey !== 'string' ||
+    !SecretAccessKey ||
+    typeof SessionToken !== 'string' ||
+    !SessionToken ||
+    typeof Expiration !== 'string' ||
+    !Expiration
+  ) {
+    throw new Error('Failed to get temporary credentials.')
+  }
+  return { AccessKeyId, SecretAccessKey, SessionToken, Expiration }
 }
