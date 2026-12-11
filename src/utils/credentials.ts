@@ -7,6 +7,7 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -27,6 +28,28 @@ const resolveFile = async (path: string) => {
     return file
   }
   return realpath(file)
+}
+
+/** AWS CLI が参照する設定ファイルと認証情報ファイルのパス */
+const profilePaths = () => ({
+  config: process.env.AWS_CONFIG_FILE ?? '~/.aws/config',
+  credentials: process.env.AWS_SHARED_CREDENTIALS_FILE ?? '~/.aws/credentials',
+})
+
+/** ファイル未作成と、ファイルが存在しても読み取れない状態を区別する */
+export const checkProfileFilesReadable = async () => {
+  for (const path of Object.values(profilePaths())) {
+    try {
+      const file = await resolveFile(path)
+      if (!(await stat(file)).isFile()) {
+        throw new Error('AWS profile path is not a regular file.')
+      }
+      await access(file, constants.R_OK)
+    } catch (error) {
+      if (!hasCode(error, 'ENOENT'))
+        throw new Error('Failed to read AWS profile files.', { cause: error })
+    }
+  }
 }
 
 /** ファイルが未作成なら空の更新元として扱う */
@@ -57,12 +80,9 @@ export const updateCredentials = async (
   update: (env: NodeJS.ProcessEnv) => Promise<void>,
 ) => {
   try {
-    const file = await resolveFile(
-      process.env.AWS_SHARED_CREDENTIALS_FILE ?? '~/.aws/credentials',
-    )
-    const config = await resolveFile(
-      process.env.AWS_CONFIG_FILE ?? '~/.aws/config',
-    )
+    const paths = profilePaths()
+    const file = await resolveFile(paths.credentials)
+    const config = await resolveFile(paths.config)
     const directory = `${file}.aws-mfa.lock`
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
     await acquireLock(directory)

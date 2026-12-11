@@ -7,7 +7,8 @@ const execFileAsync = promisify(execFile)
 /** AWS CLI を直接実行し、引数や出力を含まないエラーに置き換える */
 export const exec = async (
   args:
-    | ['configure', 'list-profiles' | 'get' | 'set', ...string[]]
+    | ['configure', 'list-profiles' | 'set', ...string[]]
+    | ['configure', 'get', 'region' | 'mfa_serial', ...string[]]
     | ['sts', 'get-session-token', ...string[]],
   {
     allowStderr = false,
@@ -15,14 +16,25 @@ export const exec = async (
   }: { allowStderr?: boolean; env?: NodeJS.ProcessEnv } = {},
 ) => {
   /** エラー表示用の固定サブコマンド名 */
-  const operation = `aws ${args[0]} ${args[1]}`
+  const operation =
+    args[1] === 'get'
+      ? `aws configure get ${args[2]}`
+      : `aws ${args[0]} ${args[1]}`
   const { stdout, stderr } = await execFileAsync('aws', args, { env }).catch(
     (error: unknown) => {
       /** 秘密値を含まない終了コード */
-      const code =
-        typeof error === 'object' && error && 'code' in error
-          ? error.code
-          : undefined
+      const details = typeof error === 'object' && error ? error : {}
+      const code = 'code' in details ? details.code : undefined
+      if (
+        args[1] === 'get' &&
+        code === 1 &&
+        'stdout' in details &&
+        details.stdout === '' &&
+        'stderr' in details &&
+        details.stderr === ''
+      ) {
+        return { stdout: '', stderr: '' }
+      }
       if (code === 'ENOENT') {
         throw new Error('AWS CLI executable not found.')
       }

@@ -1,7 +1,10 @@
 import type { MFAOptions, MFAReturn } from './types'
 import { consola } from 'consola'
 import { exec } from './utils/aws-cli'
-import { updateCredentials } from './utils/credentials'
+import {
+  checkProfileFilesReadable,
+  updateCredentials,
+} from './utils/credentials'
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** 設定済みプロファイルリスト */
@@ -10,8 +13,8 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   let profile = options.profile
   /** 明示されたリージョン */
   const requestedRegion = options.region
-  /** シリアルナンバー */
-  let serialNumber = options.serialNumber
+  /** 明示されたシリアルナンバー */
+  const requestedSerialNumber = options.serialNumber
   /** MFAコード */
   let code = options.code
 
@@ -32,12 +35,20 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** 作成するプロファイル名 */
   const mfaProfile = getNewProfileName(profile)
 
-  /** 保存先プロファイルに設定するリージョン */
-  const region = requestedRegion || (await resolveRegion(profile))
+  /** プロファイルに保存された値は、対話や保存を始める前に読み取る */
+  const configuredRegion =
+    requestedRegion || (await getProfileSetting(profile, 'region'))
+  const configuredSerialNumber =
+    requestedSerialNumber || (await getProfileSetting(profile, 'mfa_serial'))
 
-  if (!serialNumber) {
-    serialNumber = await resolveMFASerialNumber(profile)
+  if (!configuredRegion || !configuredSerialNumber) {
+    await checkProfileFilesReadable()
   }
+  const region =
+    configuredRegion || (await promptForProfileSetting(profile, 'region'))
+  const serialNumber =
+    configuredSerialNumber ||
+    (await promptForProfileSetting(profile, 'mfa_serial'))
 
   if (!code) {
     code = await (async () => {
@@ -96,40 +107,29 @@ const getNewProfileName = (
   return `${profile}-mfa`
 }
 
-/**
- * リージョンを取得し、取得できない場合は入力された値をプロファイルに保存する
- * @param profile プロファイル名
- * @returns 使用するリージョン
- */
-const resolveRegion = async (
-  profile: MFAOptions['profile'],
-): Promise<string> => {
-  try {
-    return await getRegion(profile)
-  } catch {
-    // リージョンを設定
-    const input = await consola.prompt('Enter your region', {
-      type: 'text',
-      placeholder: 'ap-northeast-1',
-    })
-    if (!input) {
-      throw new Error('Invalid region.')
-    }
-    await exec(['configure', 'set', 'region', input, '--profile', profile])
-    return input.trim()
-  }
+/** 未設定の項目を入力する際の表示文言 */
+const profileSettingPrompts = {
+  region: {
+    message: 'Enter your region',
+    placeholder: 'ap-northeast-1',
+    error: 'Invalid region.',
+  },
+  mfa_serial: {
+    message: 'Enter your MFA serial number',
+    placeholder: 'arn:aws:iam::123456789012:mfa/user',
+    error: 'Invalid MFA serial number.',
+  },
 }
 
-/**
- * 指定したプロファイルに設定されたリージョンを取得する
- * @param profile プロファイル名
- * @returns 設定済みのリージョン
- */
-const getRegion = async (profile: MFAOptions['profile']): Promise<string> => {
+/** プロファイルの値を取得し、未登録や空欄は空文字として扱う */
+const getProfileSetting = async (
+  profile: string,
+  setting: keyof typeof profileSettingPrompts,
+) => {
   const stdout = await exec([
     'configure',
     'get',
-    'region',
+    setting,
     '--profile',
     profile,
     '--output',
@@ -138,46 +138,25 @@ const getRegion = async (profile: MFAOptions['profile']): Promise<string> => {
   return stdout.trim()
 }
 
-/**
- * MFA シリアル番号を取得し、取得できない場合は入力された値をプロファイルに保存する
- * @param profile プロファイル名
- * @returns 使用する MFA シリアル番号
- */
-const resolveMFASerialNumber = async (
-  profile: MFAOptions['profile'],
-): Promise<string> => {
-  try {
-    return await getMFASerialNumber(profile)
-  } catch {
-    // シリアルナンバーを設定
-    const input = await consola.prompt('Enter your MFA serial number', {
-      type: 'text',
-      placeholder: 'arn:aws:iam::123456789012:mfa/user',
-    })
-    if (!/^arn:aws:iam::\d{12}:mfa\//.test(input)) {
-      throw new Error('Invalid MFA serial number.')
-    }
-    await exec(['configure', 'set', 'mfa_serial', input, '--profile', profile])
-    return input.trim()
+/** 不足している値の対話入力を検証し、元のプロファイルに保存する */
+const promptForProfileSetting = async (
+  profile: string,
+  setting: keyof typeof profileSettingPrompts,
+) => {
+  const prompt = profileSettingPrompts[setting]
+  const input = await consola.prompt(prompt.message, {
+    type: 'text',
+    placeholder: prompt.placeholder,
+  })
+  const value = input?.trim()
+  if (
+    !value ||
+    (setting === 'mfa_serial' && !/^arn:aws:iam::\d{12}:mfa\//.test(input))
+  ) {
+    throw new Error(prompt.error)
   }
-}
-
-/**
- * 指定したプロファイルに設定されたシリアルナンバーを取得する
- * @param profile プロファイル名
- * @returns 設定済みのシリアルナンバー
- */
-const getMFASerialNumber = async (
-  profile: MFAOptions['profile'],
-): Promise<string> => {
-  const stdout = await exec([
-    'configure',
-    'get',
-    'mfa_serial',
-    '--profile',
-    profile,
-  ])
-  return stdout.trim()
+  await exec(['configure', 'set', setting, input, '--profile', profile])
+  return value
 }
 
 /**

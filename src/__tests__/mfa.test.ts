@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
       options?: { allowStderr: boolean; env: NodeJS.ProcessEnv },
     ) => Promise<string>
   >(),
+  /** プロファイルファイルの読み取り可否をモックする */
+  checkProfileFilesReadable: vi.fn<() => Promise<void>>(),
   /** 作業用の認証情報ファイルを使う更新処理をモックする */
   updateCredentials:
     vi.fn<
@@ -22,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../utils/aws-cli', () => ({ exec: mocks.exec }))
 vi.mock('../utils/credentials', () => ({
+  checkProfileFilesReadable: mocks.checkProfileFilesReadable,
   updateCredentials: mocks.updateCredentials,
 }))
 vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
@@ -40,6 +43,7 @@ const mockSuccessfulAuthentication = () => {
 describe('mfa', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    mocks.checkProfileFilesReadable.mockResolvedValue(undefined)
     mocks.updateCredentials.mockImplementation((update) => update({}))
   })
 
@@ -189,13 +193,18 @@ describe('mfa', () => {
     },
   )
 
-  test.each(profileSettings)(
-    '未設定の$labelを入力すると、元のプロファイルに保存される',
-    async ({ option, setting, input }) => {
+  test.each(
+    profileSettings.flatMap((setting) => [
+      { ...setting, state: '未登録', output: '' },
+      { ...setting, state: '空欄', output: ' \t\n' },
+    ]),
+  )(
+    '$labelが$stateの場合、入力した値が元のプロファイルに保存される',
+    async ({ option, setting, input, output }) => {
       // 準備
       mocks.exec
         .mockResolvedValueOnce('example\n')
-        .mockRejectedValueOnce(new Error('Setting not found.'))
+        .mockResolvedValueOnce(output)
         .mockResolvedValueOnce('')
         .mockResolvedValueOnce(JSON.stringify(credentials))
         .mockResolvedValue('')
@@ -204,6 +213,7 @@ describe('mfa', () => {
       await mfa({ ...mfaOptions, [option]: '' })
 
       // 検証
+      expect(mocks.prompt).toHaveBeenCalledOnce()
       expect(mocks.exec).toHaveBeenCalledWith([
         'configure',
         'set',
@@ -219,9 +229,7 @@ describe('mfa', () => {
     '無効な$labelを入力すると、設定が保存されずエラーになる',
     async ({ option, invalidInput, validationError }) => {
       // 準備
-      mocks.exec
-        .mockResolvedValueOnce('example\n')
-        .mockRejectedValueOnce(new Error('Setting not found.'))
+      mocks.exec.mockResolvedValueOnce('example\n').mockResolvedValueOnce('')
       mocks.prompt.mockResolvedValueOnce(invalidInput)
       // 実行・検証
       await expect(mfa({ ...mfaOptions, [option]: '' })).rejects.toThrow(
@@ -239,7 +247,7 @@ describe('mfa', () => {
       // 準備
       mocks.exec
         .mockResolvedValueOnce('example\n')
-        .mockRejectedValueOnce(new Error('Setting not found.'))
+        .mockResolvedValueOnce('')
         .mockRejectedValueOnce(new Error('aws configure set failed.'))
       mocks.prompt.mockResolvedValueOnce(input)
       // 実行・検証
@@ -251,6 +259,24 @@ describe('mfa', () => {
       )
     },
   )
+
+  test('リージョンが未登録でも、MFA シリアル番号の読み取りに失敗すると入力も保存も行われずエラーになる', async () => {
+    // 準備
+    const error = new Error(
+      'aws configure get mfa_serial failed (exit code 1).',
+    )
+    mocks.exec
+      .mockResolvedValueOnce('example\n')
+      .mockResolvedValueOnce('')
+      .mockRejectedValueOnce(error)
+    // 実行・検証
+    await expect(
+      mfa({ ...mfaOptions, region: '', serialNumber: '' }),
+    ).rejects.toBe(error)
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.exec).toHaveBeenCalledTimes(3)
+    expect(mocks.updateCredentials).not.toHaveBeenCalled()
+  })
 
   test('先頭がゼロの MFA コードを入力すると、ゼロを保持したまま STS に渡される', async () => {
     // 準備
