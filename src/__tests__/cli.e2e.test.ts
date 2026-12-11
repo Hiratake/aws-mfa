@@ -31,8 +31,11 @@ aws_access_key_id = other-key
 /** 代替 aws を使って、ビルド済み CLI を独立したプロセスで起動する */
 const runCli = async (
   entry: string,
-  failure?: 'sts' | 'save',
-  quiet = false,
+  {
+    failure,
+    quiet = false,
+    region = mfaOptions.region,
+  }: { failure?: 'sts' | 'save'; quiet?: boolean; region?: string } = {},
 ) => {
   /** AWS コマンドと設定ファイルを隔離する一時ディレクトリ */
   const directory = mkdtempSync(join(tmpdir(), 'aws-mfa-cli-'))
@@ -62,8 +65,7 @@ const runCli = async (
         ...(quiet ? ['--quiet'] : []),
         '--profile',
         mfaOptions.profile,
-        '--region',
-        mfaOptions.region,
+        ...(region ? ['--region', region] : []),
         '--serialNumber',
         mfaOptions.serialNumber,
         '--code',
@@ -101,11 +103,14 @@ const runCli = async (
       child.once('error', reject)
       child.once('close', resolve)
     })
+    const stsCallFile = join(directory, 'sts-called')
+    const stsCalled = existsSync(stsCallFile)
     return {
       status,
       stdout,
       stderr,
-      stsCalled: existsSync(join(directory, 'sts-called')),
+      stsCalled,
+      stsRegionArgs: stsCalled ? readFileSync(stsCallFile, 'utf8') : undefined,
       savedCredentials: readFileSync(credentialsFile, 'utf8'),
     }
   } finally {
@@ -137,7 +142,7 @@ describe('aws-mfa', () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, undefined, true)
+    const result = await runCli(entry, { quiet: true })
     // 検証
     expect(result.status, result.stderr).toBe(0)
     expect(result.stsCalled).toBe(true)
@@ -150,10 +155,31 @@ describe('aws-mfa', () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, 'sts', true)
+    const result = await runCli(entry, { failure: 'sts', quiet: true })
     // 検証
     expect(result.stsCalled, result.stderr).toBe(true)
     expect(result.status).toBe(1)
+  })
+
+  test.each([
+    {
+      label: '明示したリージョンが STS に渡される',
+      region: mfaOptions.region,
+      expected: `--region ${mfaOptions.region}`,
+    },
+    {
+      label: 'リージョンを省略すると、リージョン引数なしで STS が呼び出される',
+      region: '',
+      expected: '',
+    },
+  ])('$label', async ({ region, expected }) => {
+    // 準備
+    const entry = join(buildDirectory, 'cli.mjs')
+    // 実行
+    const result = await runCli(entry, { region })
+    // 検証
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stsRegionArgs).toBe(expected)
   })
 
   test('一時認証情報を更新すると、他のプロファイルが保持される', async () => {
@@ -175,7 +201,7 @@ describe('aws-mfa', () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, 'save')
+    const result = await runCli(entry, { failure: 'save' })
     // 検証
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Failed to save temporary credentials.')
@@ -194,7 +220,7 @@ describe('aws-mfa', () => {
       // 準備
       const entry = join(buildDirectory, 'cli.mjs')
       // 実行
-      const result = await runCli(entry, failure)
+      const result = await runCli(entry, { failure })
       // 検証
       expect(result.status).toBe(1)
       expect(result.stderr).toContain(message)

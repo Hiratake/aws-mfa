@@ -55,6 +55,51 @@ describe('mfa', () => {
     })
   })
 
+  test('リージョンを明示すると、STS と保存先の両方に適用される', async () => {
+    // 準備
+    mockSuccessfulAuthentication()
+    // 実行
+    await mfa(mfaOptions)
+    // 検証
+    expect(mocks.exec).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        'sts',
+        'get-session-token',
+        '--region',
+        mfaOptions.region,
+      ]),
+    )
+    expect(mocks.exec).toHaveBeenCalledWith(
+      [
+        'configure',
+        'set',
+        'region',
+        mfaOptions.region,
+        '--profile',
+        'example-mfa',
+      ],
+      { allowStderr: true, env: {} },
+    )
+  })
+
+  test('リージョンを省略すると、リージョン引数なしで STS が呼び出される', async () => {
+    // 準備
+    const { profile, serialNumber, code, quiet } = mfaOptions
+    mocks.exec
+      .mockResolvedValueOnce('example\n')
+      .mockResolvedValueOnce('ap-northeast-3\n')
+      .mockResolvedValueOnce(JSON.stringify(credentials))
+      .mockResolvedValue('')
+    // 実行
+    await mfa({ profile, serialNumber, code, quiet })
+    // 検証
+    const stsCall = mocks.exec.mock.calls.find(([args]) => args[0] === 'sts')
+    expect(stsCall?.[0]).toEqual(
+      expect.arrayContaining(['sts', 'get-session-token']),
+    )
+    expect(stsCall?.[0]).not.toContain('--region')
+  })
+
   test('認証に成功すると、一時認証情報が MFA 用のプロファイルに保存される', async () => {
     // 準備
     mockSuccessfulAuthentication()

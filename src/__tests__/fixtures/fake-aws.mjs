@@ -13,8 +13,18 @@ switch (`${command} ${subcommand}`) {
   case 'configure list-profiles':
     console.log(process.env.AWS_MFA_TEST_PROFILE)
     break
-  case 'sts get-session-token':
-    writeFileSync('sts-called', '')
+  case 'configure get':
+    if (args[0] !== 'region') throw new Error('Unexpected AWS setting.')
+    console.log('ap-northeast-3')
+    break
+  case 'sts get-session-token': {
+    const regionIndex = args.indexOf('--region')
+    writeFileSync(
+      'sts-called',
+      regionIndex === -1
+        ? ''
+        : args.slice(regionIndex, regionIndex + 2).join(' '),
+    )
     if (process.env.AWS_MFA_TEST_FAILURE === 'sts') {
       console.error(args[args.indexOf('--token-code') + 1])
       console.log(process.env.AWS_MFA_TEST_CREDENTIALS)
@@ -23,6 +33,7 @@ switch (`${command} ${subcommand}`) {
     }
     console.log(process.env.AWS_MFA_TEST_CREDENTIALS)
     break
+  }
   case 'configure set': {
     const [key, value, , profile] = args
     if (

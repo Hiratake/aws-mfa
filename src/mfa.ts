@@ -8,8 +8,8 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   const profiles = await getProfiles()
   /** 使用するプロファイル名 */
   let profile = options.profile
-  /** リージョン */
-  let region = options.region
+  /** 明示されたリージョン */
+  const requestedRegion = options.region
   /** シリアルナンバー */
   let serialNumber = options.serialNumber
   /** MFAコード */
@@ -32,9 +32,8 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** 作成するプロファイル名 */
   const mfaProfile = getNewProfileName(profile)
 
-  if (!region) {
-    region = await resolveRegion(profile)
-  }
+  /** 保存先プロファイルに設定するリージョン */
+  const region = requestedRegion || (await resolveRegion(profile))
 
   if (!serialNumber) {
     serialNumber = await resolveMFASerialNumber(profile)
@@ -54,7 +53,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   }
 
   /** AWS STS による一時的な認証情報 */
-  const token = await getToken(profile, serialNumber, code)
+  const token = await getToken(profile, serialNumber, code, requestedRegion)
 
   await updateCredentials(async (env) => {
     for (const [key, value] of Object.entries({
@@ -186,12 +185,14 @@ const getMFASerialNumber = async (
  * @param profile 使用するプロファイル名
  * @param serialNumber シリアルナンバー
  * @param code MFAコード
+ * @param region 明示的に指定された場合に STS へ渡すリージョン
  * @returns 一時的な認証情報
  */
 const getToken = async (
   profile: MFAOptions['profile'],
   serialNumber: string,
   code: string,
+  region?: string,
 ) => {
   const stdout = await exec([
     'sts',
@@ -206,6 +207,7 @@ const getToken = async (
     profile,
     '--output',
     'json',
+    ...(region ? ['--region', region] : []),
   ])
   /** AWS CLI の応答を、エラーに応答本文が含まれないように読み取る */
   let token: unknown

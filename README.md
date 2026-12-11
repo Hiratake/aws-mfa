@@ -29,6 +29,12 @@ npm install -g @hiratake/aws-mfa
 4. 一時認証情報が、元のプロファイル名に `-mfa` を付けたプロファイル（例 `your-profile-mfa`）に保存されます。
 5. AWS CLI のコマンドを実行するときに、`aws --profile [your-profile]-mfa [command]` のように作成されたプロファイルを指定します。
 
+### リージョンの指定
+
+`aws-mfa --profile your-profile --region ap-northeast-1` のように `--region` を明示すると、AWS STS の呼び出しにそのリージョンを指定し、作成される `your-profile-mfa` にも同じリージョンを保存します。ライブラリの `mfa()` に渡す `region` も同じように動作します。
+
+リージョンを省略した場合、STS に使うリージョンの選択は AWS CLI に委ねます。保存先には、元のプロファイルに設定されているリージョン、または未設定時に対話で入力したリージョンを保存します。
+
 ## 📃 License
 
 MIT
