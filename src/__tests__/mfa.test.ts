@@ -34,10 +34,8 @@ describe('mfa', () => {
   test('認証に成功すると、MFA 用のプロファイル名と有効期限が返る', async () => {
     // 準備
     mockSuccessfulAuthentication()
-
     // 実行
     const result = await mfa(mfaOptions)
-
     // 検証
     expect(result).toEqual({
       profile: 'example-mfa',
@@ -48,10 +46,8 @@ describe('mfa', () => {
   test('認証に成功すると、一時認証情報が MFA 用のプロファイルに保存される', async () => {
     // 準備
     mockSuccessfulAuthentication()
-
     // 実行
     await mfa(mfaOptions)
-
     // 検証
     expect(mocks.exec).toHaveBeenCalledWith(
       'aws configure set aws_access_key_id "example-access-key" --profile "example-mfa"',
@@ -67,7 +63,6 @@ describe('mfa', () => {
   test('指定したプロファイルが存在しない場合、STS を呼び出す前にエラーになる', async () => {
     // 準備
     mocks.exec.mockResolvedValueOnce({ stdout: 'other\n', stderr: '' })
-
     // 実行・検証
     await expect(mfa(mfaOptions)).rejects.toThrow(
       'Specified profile not found.',
@@ -85,7 +80,6 @@ describe('mfa', () => {
         stdout: JSON.stringify({ ...credentials, SessionToken: undefined }),
         stderr: '',
       })
-
     // 実行・検証
     await expect(mfa(mfaOptions)).rejects.toThrow(
       'Failed to get temporary credentials.',
@@ -122,7 +116,6 @@ describe('mfa', () => {
         })
         .mockResolvedValue({ stdout: '', stderr: '' })
       mocks.prompt.mockResolvedValueOnce(input)
-
       // 実行
       await mfa({ ...mfaOptions, [option]: '' })
 
@@ -137,10 +130,8 @@ describe('mfa', () => {
     // 準備
     mockSuccessfulAuthentication()
     mocks.prompt.mockResolvedValueOnce('012345')
-
     // 実行
     await mfa({ ...mfaOptions, code: '' })
-
     // 検証
     expect(mocks.exec).toHaveBeenCalledWith(
       expect.stringMatching(
@@ -153,7 +144,6 @@ describe('mfa', () => {
     // 準備
     mocks.exec.mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
     mocks.prompt.mockResolvedValueOnce('12345')
-
     // 実行・検証
     await expect(mfa({ ...mfaOptions, code: '' })).rejects.toThrow(
       'Invalid MFA code.',
