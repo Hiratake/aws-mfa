@@ -5,6 +5,22 @@
 
 * **deps:** update all non-major dependencies ([#92](https://github.com/Hiratake/aws-mfa/issues/92)) ([abdc011](https://github.com/Hiratake/aws-mfa/commit/abdc01104245067ca462a0e5faaa333256ecdfe2))
 
+## [2.0.0](https://github.com/Hiratake/aws-mfa/compare/v1.1.5...v2.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* Node.js 24 以降が必要です。
+
+### Bug Fixes
+
+* **ci:** npm の署名監査を修正 ([#137](https://github.com/Hiratake/aws-mfa/issues/137)) ([9d35d03](https://github.com/Hiratake/aws-mfa/commit/9d35d03e5a54ae3b585480598314c3ef9af4cf41))
+
+
+### Miscellaneous Chores
+
+* 対応する Node.js の最低バージョンを 24 に引き上げ ([#136](https://github.com/Hiratake/aws-mfa/issues/136)) ([b427d62](https://github.com/Hiratake/aws-mfa/commit/b427d628f514100b51169382e12f9bc5bd4e9365))
+
 ## [1.1.4](https://github.com/Hiratake/aws-mfa/compare/v1.1.3...v1.1.4) (2025-10-20)
 
 
