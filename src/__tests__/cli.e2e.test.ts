@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +15,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { credentials, mfaOptions } from './fixtures/mfa'
 
 /** 代替 aws を使って、ビルド済み CLI を独立したプロセスで起動する */
-const runCli = async (entry: string, authentication: 'accept' | 'reject') => {
+const runCli = async (
+  entry: string,
+  failure?: 'sts' | 'save',
+  quiet = false,
+) => {
   /** AWS コマンドと設定ファイルを隔離する一時ディレクトリ */
   const directory = mkdtempSync(join(tmpdir(), 'aws-mfa-cli-'))
 
@@ -24,11 +29,11 @@ const runCli = async (entry: string, authentication: 'accept' | 'reject') => {
       new URL('./fixtures/fake-aws.mjs', import.meta.url),
     )
     if (process.platform === 'win32') {
+      // シェルを使わず起動できるように Node.js を代替 aws の実行ファイルにする
+      copyFileSync(process.execPath, join(directory, 'aws.exe'))
       writeFileSync(join(directory, 'aws.mjs'), fakeAws)
-      writeFileSync(
-        join(directory, 'aws.cmd'),
-        '@echo off\r\nnode "%~dp0aws.mjs" %*\r\n',
-      )
+      writeFileSync(join(directory, 'configure'), "require('./aws.mjs')")
+      writeFileSync(join(directory, 'sts'), "require('./aws.mjs')")
     } else {
       writeFileSync(join(directory, 'aws'), fakeAws, { mode: 0o755 })
     }
@@ -38,7 +43,7 @@ const runCli = async (entry: string, authentication: 'accept' | 'reject') => {
       process.execPath,
       [
         entry,
-        '--quiet',
+        ...(quiet ? ['--quiet'] : []),
         '--profile',
         mfaOptions.profile,
         '--region',
@@ -55,14 +60,11 @@ const runCli = async (entry: string, authentication: 'accept' | 'reject') => {
         env: {
           PATH: [directory, dirname(process.execPath)].join(delimiter),
           SystemRoot: process.env.SystemRoot,
-          ComSpec: process.env.ComSpec,
-          PATHEXT: '.EXE;.CMD',
           AWS_CONFIG_FILE: join(directory, 'config'),
           AWS_SHARED_CREDENTIALS_FILE: join(directory, 'credentials'),
           AWS_MFA_TEST_PROFILE: mfaOptions.profile,
           AWS_MFA_TEST_CREDENTIALS: JSON.stringify(credentials),
-          AWS_MFA_TEST_REJECT_AUTHENTICATION:
-            authentication === 'reject' ? '1' : '0',
+          AWS_MFA_TEST_FAILURE: failure,
         },
       },
     )
@@ -118,7 +120,7 @@ describe('aws-mfa', () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, 'accept')
+    const result = await runCli(entry, undefined, true)
     // 検証
     expect(result.status, result.stderr).toBe(0)
     expect(result.stsCalled).toBe(true)
@@ -131,9 +133,33 @@ describe('aws-mfa', () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, 'reject')
+    const result = await runCli(entry, 'sts', true)
     // 検証
     expect(result.stsCalled, result.stderr).toBe(true)
     expect(result.status).toBe(1)
   })
+
+  test.each([
+    { failure: 'sts', operation: 'aws sts get-session-token' },
+    { failure: 'save', operation: 'aws configure set' },
+  ] as const)(
+    '$operation が失敗すると、出力に MFA コードと一時認証情報が含まれない',
+    async ({ failure, operation }) => {
+      // 準備
+      const entry = join(buildDirectory, 'cli.mjs')
+      // 実行
+      const result = await runCli(entry, failure)
+      // 検証
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(`${operation} failed (exit code 42).`)
+      for (const secret of [
+        mfaOptions.code,
+        credentials.AccessKeyId,
+        credentials.SecretAccessKey,
+        credentials.SessionToken,
+      ]) {
+        expect(result.stdout + result.stderr).not.toContain(secret)
+      }
+    },
+  )
 })

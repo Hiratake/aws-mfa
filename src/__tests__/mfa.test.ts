@@ -6,7 +6,7 @@ import { mfa } from '../index'
 const mocks = vi.hoisted(() => ({
   /** AWS CLI コマンドを実行する exec をモックする */
   exec: vi.fn<
-    (command: string) => Promise<{ stdout: string; stderr: string }>
+    (args: string[], options?: { allowStderr: boolean }) => Promise<string>
   >(),
   /** ユーザーの対話入力を受け取る consola.prompt をモックする */
   prompt: vi.fn(),
@@ -18,9 +18,9 @@ vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
 /** AWS CLI がプロファイル一覧と一時認証情報を返し、設定の保存に成功する */
 const mockSuccessfulAuthentication = () => {
   mocks.exec
-    .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
-    .mockResolvedValueOnce({ stdout: JSON.stringify(credentials), stderr: '' })
-    .mockResolvedValue({ stdout: '', stderr: '' })
+    .mockResolvedValueOnce('example\n')
+    .mockResolvedValueOnce(JSON.stringify(credentials))
+    .mockResolvedValue('')
 }
 
 // ----------------------------------------
@@ -50,64 +50,84 @@ describe('mfa', () => {
     await mfa(mfaOptions)
     // 検証
     expect(mocks.exec).toHaveBeenCalledWith(
-      'aws configure set aws_access_key_id "example-access-key" --profile "example-mfa"',
+      [
+        'configure',
+        'set',
+        'aws_access_key_id',
+        'example-access-key',
+        '--profile',
+        'example-mfa',
+      ],
+      { allowStderr: true },
     )
     expect(mocks.exec).toHaveBeenCalledWith(
-      'aws configure set aws_secret_access_key "example-secret-key" --profile "example-mfa"',
+      [
+        'configure',
+        'set',
+        'aws_secret_access_key',
+        'example-secret-key',
+        '--profile',
+        'example-mfa',
+      ],
+      { allowStderr: true },
     )
     expect(mocks.exec).toHaveBeenCalledWith(
-      'aws configure set aws_session_token "example-session-token" --profile "example-mfa"',
+      [
+        'configure',
+        'set',
+        'aws_session_token',
+        'example-session-token',
+        '--profile',
+        'example-mfa',
+      ],
+      { allowStderr: true },
     )
   })
 
   test('指定したプロファイルが存在しない場合、STS を呼び出す前にエラーになる', async () => {
     // 準備
-    mocks.exec.mockResolvedValueOnce({ stdout: 'other\n', stderr: '' })
+    mocks.exec.mockResolvedValueOnce('other\n')
     // 実行・検証
     await expect(mfa(mfaOptions)).rejects.toThrow(
       'Specified profile not found.',
     )
     expect(mocks.exec).not.toHaveBeenCalledWith(
-      expect.stringMatching(/^aws sts /),
+      expect.arrayContaining(['sts', 'get-session-token']),
     )
   })
 
   test('一時認証情報にセッショントークンがない場合、設定が保存されずエラーになる', async () => {
     // 準備
     mocks.exec
-      .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ ...credentials, SessionToken: undefined }),
-        stderr: '',
-      })
+      .mockResolvedValueOnce('example\n')
+      .mockResolvedValueOnce(
+        JSON.stringify({ ...credentials, SessionToken: undefined }),
+      )
     // 実行・検証
     await expect(mfa(mfaOptions)).rejects.toThrow(
       'Failed to get temporary credentials.',
     )
     expect(mocks.exec).not.toHaveBeenCalledWith(
-      expect.stringMatching(/^aws configure set /),
+      expect.arrayContaining(['configure', 'set']),
     )
   })
 
   test.each(profileSettings)(
     '$labelが設定済みの場合、対話入力なしで設定値が使われる',
-    async ({ option, input, lookupCommand, expectedCommandFragment }) => {
+    async ({ option, input, lookupCommand, expectedArguments }) => {
       // 準備
       mocks.exec
-        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
-        .mockResolvedValueOnce({ stdout: `${input}\n`, stderr: '' })
-        .mockResolvedValueOnce({
-          stdout: JSON.stringify(credentials),
-          stderr: '',
-        })
-        .mockResolvedValue({ stdout: '', stderr: '' })
+        .mockResolvedValueOnce('example\n')
+        .mockResolvedValueOnce(`${input}\n`)
+        .mockResolvedValueOnce(JSON.stringify(credentials))
+        .mockResolvedValue('')
       // 実行
       await mfa({ ...mfaOptions, [option]: '' })
       // 検証
       expect(mocks.prompt).not.toHaveBeenCalled()
       expect(mocks.exec).toHaveBeenCalledWith(lookupCommand)
-      expect(mocks.exec).toHaveBeenCalledWith(
-        expect.stringContaining(expectedCommandFragment),
+      expect(mocks.exec.mock.calls.map(([args]) => args)).toContainEqual(
+        expect.arrayContaining([...expectedArguments]),
       )
     },
   )
@@ -117,22 +137,24 @@ describe('mfa', () => {
     async ({ option, setting, input }) => {
       // 準備
       mocks.exec
-        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+        .mockResolvedValueOnce('example\n')
         .mockRejectedValueOnce(new Error('Setting not found.'))
-        .mockResolvedValueOnce({ stdout: '', stderr: '' })
-        .mockResolvedValueOnce({
-          stdout: JSON.stringify(credentials),
-          stderr: '',
-        })
-        .mockResolvedValue({ stdout: '', stderr: '' })
+        .mockResolvedValueOnce('')
+        .mockResolvedValueOnce(JSON.stringify(credentials))
+        .mockResolvedValue('')
       mocks.prompt.mockResolvedValueOnce(input)
       // 実行
       await mfa({ ...mfaOptions, [option]: '' })
 
       // 検証
-      expect(mocks.exec).toHaveBeenCalledWith(
-        `aws configure set ${setting} "${input}" --profile "example"`,
-      )
+      expect(mocks.exec).toHaveBeenCalledWith([
+        'configure',
+        'set',
+        setting,
+        input,
+        '--profile',
+        'example',
+      ])
     },
   )
 
@@ -141,7 +163,7 @@ describe('mfa', () => {
     async ({ option, invalidInput, validationError }) => {
       // 準備
       mocks.exec
-        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+        .mockResolvedValueOnce('example\n')
         .mockRejectedValueOnce(new Error('Setting not found.'))
       mocks.prompt.mockResolvedValueOnce(invalidInput)
       // 実行・検証
@@ -149,7 +171,7 @@ describe('mfa', () => {
         validationError,
       )
       expect(mocks.exec).not.toHaveBeenCalledWith(
-        expect.stringMatching(/^aws configure set /),
+        expect.arrayContaining(['configure', 'set']),
       )
     },
   )
@@ -159,19 +181,16 @@ describe('mfa', () => {
     async ({ option, input }) => {
       // 準備
       mocks.exec
-        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+        .mockResolvedValueOnce('example\n')
         .mockRejectedValueOnce(new Error('Setting not found.'))
-        .mockResolvedValueOnce({
-          stdout: '',
-          stderr: 'Failed to save setting.',
-        })
+        .mockRejectedValueOnce(new Error('aws configure set failed.'))
       mocks.prompt.mockResolvedValueOnce(input)
       // 実行・検証
       await expect(mfa({ ...mfaOptions, [option]: '' })).rejects.toThrow(
-        'Failed to save setting.',
+        'aws configure set failed.',
       )
       expect(mocks.exec).not.toHaveBeenCalledWith(
-        expect.stringMatching(/^aws sts /),
+        expect.arrayContaining(['sts', 'get-session-token']),
       )
     },
   )
@@ -184,22 +203,25 @@ describe('mfa', () => {
     await mfa({ ...mfaOptions, code: '' })
     // 検証
     expect(mocks.exec).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^aws sts get-session-token .*--token-code "012345"/,
-      ),
+      expect.arrayContaining([
+        'sts',
+        'get-session-token',
+        '--token-code',
+        '012345',
+      ]),
     )
   })
 
   test('桁数が足りない MFA コードを入力すると、STS を呼び出す前にエラーになる', async () => {
     // 準備
-    mocks.exec.mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+    mocks.exec.mockResolvedValueOnce('example\n')
     mocks.prompt.mockResolvedValueOnce('12345')
     // 実行・検証
     await expect(mfa({ ...mfaOptions, code: '' })).rejects.toThrow(
       'Invalid MFA code.',
     )
     expect(mocks.exec).not.toHaveBeenCalledWith(
-      expect.stringMatching(/^aws sts /),
+      expect.arrayContaining(['sts', 'get-session-token']),
     )
   })
 })

@@ -1,4 +1,34 @@
-import { exec as _exec } from 'node:child_process'
-import { promisify } from 'util'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 
-export const exec = promisify(_exec)
+/** AWS CLI の実行結果を受け取るための Promise 版 execFile */
+const execFileAsync = promisify(execFile)
+
+/** AWS CLI を直接実行し、引数や出力を含まないエラーに置き換える */
+export const exec = async (
+  args:
+    | ['configure', 'list-profiles' | 'get' | 'set', ...string[]]
+    | ['sts', 'get-session-token', ...string[]],
+  { allowStderr = false } = {},
+) => {
+  /** エラー表示用の固定サブコマンド名 */
+  const operation = `aws ${args[0]} ${args[1]}`
+  const { stdout, stderr } = await execFileAsync('aws', args).catch(
+    (error: unknown) => {
+      /** 秘密値を含まない終了コード */
+      const code =
+        typeof error === 'object' && error && 'code' in error
+          ? error.code
+          : undefined
+      if (code === 'ENOENT') {
+        throw new Error('AWS CLI executable not found.')
+      }
+      const status = typeof code === 'number' ? ` (exit code ${code})` : ''
+      throw new Error(`${operation} failed${status}.`)
+    },
+  )
+  if (stderr && !allowStderr) {
+    throw new Error(`${operation} reported an error.`)
+  }
+  return stdout
+}
