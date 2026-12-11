@@ -8,40 +8,68 @@
 
 ## Project Structure
 
-| パス | 役割 |
-| :-- | :-- |
-| `src/cli.ts` | CLI の引数、出力、終了ステータスを扱うエントリーポイント |
-| `src/index.ts` | `mfa()` と関連する型を公開するエントリーポイント |
-| `src/mfa.ts` | プロファイルの選択、対話入力、AWS STS での認証、プロファイルへの保存 |
-| `src/types/index.ts` | `MFAOptions` と `MFAReturn` の型定義 |
-| `src/utils/index.ts` | AWS CLI の呼び出しに使う子プロセス実行処理 |
-| `tsdown.config.mts` | CLI とライブラリのビルド設定 |
+```
+/
+├── src/
+│   ├── types/
+│   │   └── index.ts  # `MFAOptions` と `MFAReturn` の型定義
+│   ├── utils/
+│   │   └── index.ts  # AWS CLI の呼び出しに使う子プロセス実行処理
+│   ├── cli.ts        # CLI の引数、出力、終了ステータスを扱うエントリーポイント
+│   ├── index.ts      # `mfa()` と関連する型を公開するエントリーポイント
+│   └── mfa.ts        # プロファイルの選択、対話入力、AWS STS での認証、プロファイルへの保存
+└── tsdown.config.mts # CLI とライブラリのビルド設定
+```
 
 ## Commands
 
-Node.js と pnpm の開発用バージョンは [mise.toml](./mise.toml) に固定しています。[CI](./.github/workflows/ci.yaml) は `pnpm/setup` で Node.js 26 と [package.json](./package.json) の `packageManager` で指定した pnpm をセットアップします。
+コマンドを実行するには Node.js および pnpm が動作する環境が必要です。各ツールの使用するバージョンは `mise.toml` に記載されています。  
+[CI](./.github/workflows/ci.yaml) は `pnpm/setup` で Node.js 26 と [package.json](./package.json) の `packageManager` で指定した pnpm をセットアップします。
 
-| コマンド | 用途 |
-| :-- | :-- |
-| `mise install` | 開発用の Node.js と pnpm をインストールする |
-| `pnpm install` | 開発に必要な依存関係をインストールする |
-| `pnpm lint` | ESLint でコードを検査する |
-| `pnpm typecheck` | TypeScript の型を検査する |
-| `pnpm build` | CLI、ライブラリ、型宣言を `dist/` に出力する |
-| `pnpm aws-mfa --help` | 開発用の CLI エントリーポイントからヘルプを表示する |
+```bash
+mise install      # 開発用の Node.js と pnpm をインストールする
+pn install        # 開発に必要な依存関係をインストールする
+```
+
+```bash
+pn aws-mfa --help # 開発用の CLI エントリーポイントからヘルプを表示する
+pn build          # CLI、ライブラリ、型宣言を `dist/` に出力する
+pn lint           # ESLint でコードをチェックする
+pn lint:fix       # ESLint でコードを修正する
+pn typechck       # TypeScript の型をチェックする
+pn format         # Prettier でコードを整形する
+```
 
 ## General Rules
 
-- 作業計画や回答、ドキュメントの説明は日本語で記述します。コードの識別子と CLI の表示文言は既存の英語表記に合わせます。
-- 振る舞いを変更する場合は、CLI と公開 API のどちらに影響するかを確認します。変更後に実施できた検証と、未実施の検証があればその理由を報告します。
-- 検証には架空の入力と隔離した作業用ファイルを使います。実際の AWS プロファイルや認証情報の取り扱いは [検証ガイド](./.agents/docs/testing.md) に従ってください。
-- コミットメッセージは Conventional Commits に従います。貢献手順とコミット種別は [CONTRIBUTING.md](./.github/CONTRIBUTING.md) を参照してください。
+- コメントや回答は、必ず日本語で行なってください。コードの識別子と CLI の表示文言は既存の英語表記に合わせます。
+- 変数名や関数名、TypeScript の型定義など、コード実装に関しては英語で記述してください。ただし、コード内にコメントを追加する場合には、あまりにも不自然になる場合を除き極力日本語で記載してください。
+- 作業を行う際、不明点がある場合には必ずユーザーに対して「こういうことですか？」と確認をしてから作業を進めるようにしてください。
+- ユーザーから渡された仕様に不足がある場合には、実装前にユーザーへ質問をしてください。
+- コードを変更する際に、変更量が 200 行を超過する可能性が高い場合は、事前に「この指示では変更量が 200 行を超える可能性がありますが、実行しますか？」とユーザーに確認をとるようにしてください。
+- コードを新しく追加・変更する際には、まず何をするのか計画を立てた上で、ユーザーに「このような計画で進めようと思います」と提案してください。このとき、ユーザーから計画の修正を求められた場合には、計画を修正し、ユーザーへ再提案してください。
+- コードの追加・変更を行なった際は、作業内容に応じて作業の最後に `pn lint`、`pn typecheck`、`pn format` を実行してください。
+- 全てのコミットメッセージは [Conventional Commits](https://www.conventionalcommits.org/ja/) に従う必要があります。コミット種別は [CONTRIBUTING.md](./.github/CONTRIBUTING.md) を参照してください。
+
+## Instruction Priority
+
+指示が矛盾する場合は、以下の優先順位に従ってください。
+
+1. ユーザーの明示的な指示
+2. このファイルの指示
+3. `.agents/docs/` 配下のタスク別ドキュメント
+4. その他の慣例や推測
 
 ## References
 
-作業に関連するガイドを参照してください。
+タスクに基づいて、以下を読み込みます。全てのファイルを一度に読み込むのではなく、関連するものだけを読み込むようにしてください。
 
-| ガイド | 参照する作業 |
+| ファイル名 | 対象 |
 | :-- | :-- |
-| [コーディング規約](./.agents/docs/coding.md) | TypeScript の実装やレビュー、CLI や公開 API の変更 |
-| [検証ガイド](./.agents/docs/testing.md) | 変更後の確認、AWS CLI との連携やプロファイル更新の検証 |
+| [`.agents/docs/coding.md`](./.agents/docs/coding.md) | TypeScript のコードを記述・レビューする際に参照する（コーディング規約） |
+| [`.agents/docs/testing.md`](./.agents/docs/testing.md) | テストを追加・変更するときに参照する（テストコードの規約） |
+
+## Agent Skills
+
+`.agents/skills/` 内に格納されているスキルを読み込み、その指示に従ってください。  
+スキルは Node.js のパッケージをインストールする際に自動で追加されます。
