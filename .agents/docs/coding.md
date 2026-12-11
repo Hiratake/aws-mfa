@@ -4,7 +4,7 @@
 
 - [tsconfig.json](../../tsconfig.json) で strict モードを有効にしています。外部コマンドの出力や例外など、型が確定していない値には `unknown` を使い、必要な形を確認してから利用します。
 - 型だけをインポートするときは `import type` を使います。識別子は英語で記述し、既存コードに合わせてコメントや JSDoc は日本語で記述します。
-- コードスタイルは [ESLint](../../eslint.config.mjs) と [Prettier](../../.prettierrc.cjs) の設定に従います。文字列にはシングルクォートを使い、文末のセミコロンは省略します。
+- コードスタイルは [ESLint](../../eslint.config.mts) と [Prettier](../../prettier.config.mts) の設定に従います。文字列にはシングルクォートを使い、文末のセミコロンは省略します。
 
 ## CLI と公開 API
 
