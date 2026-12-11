@@ -6,13 +6,24 @@ import { mfa } from '../index'
 const mocks = vi.hoisted(() => ({
   /** AWS CLI コマンドを実行する exec をモックする */
   exec: vi.fn<
-    (args: string[], options?: { allowStderr: boolean }) => Promise<string>
+    (
+      args: string[],
+      options?: { allowStderr: boolean; env: NodeJS.ProcessEnv },
+    ) => Promise<string>
   >(),
+  /** 作業用の認証情報ファイルを使う更新処理をモックする */
+  updateCredentials:
+    vi.fn<
+      (update: (env: NodeJS.ProcessEnv) => Promise<void>) => Promise<void>
+    >(),
   /** ユーザーの対話入力を受け取る consola.prompt をモックする */
   prompt: vi.fn(),
 }))
 
-vi.mock('../utils', () => ({ exec: mocks.exec }))
+vi.mock('../utils/aws-cli', () => ({ exec: mocks.exec }))
+vi.mock('../utils/credentials', () => ({
+  updateCredentials: mocks.updateCredentials,
+}))
 vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
 
 /** AWS CLI がプロファイル一覧と一時認証情報を返し、設定の保存に成功する */
@@ -29,6 +40,7 @@ const mockSuccessfulAuthentication = () => {
 describe('mfa', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    mocks.updateCredentials.mockImplementation((update) => update({}))
   })
 
   test('認証に成功すると、MFA 用のプロファイル名と有効期限が返る', async () => {
@@ -58,7 +70,7 @@ describe('mfa', () => {
         '--profile',
         'example-mfa',
       ],
-      { allowStderr: true },
+      { allowStderr: true, env: {} },
     )
     expect(mocks.exec).toHaveBeenCalledWith(
       [
@@ -69,7 +81,7 @@ describe('mfa', () => {
         '--profile',
         'example-mfa',
       ],
-      { allowStderr: true },
+      { allowStderr: true, env: {} },
     )
     expect(mocks.exec).toHaveBeenCalledWith(
       [
@@ -80,7 +92,7 @@ describe('mfa', () => {
         '--profile',
         'example-mfa',
       ],
-      { allowStderr: true },
+      { allowStderr: true, env: {} },
     )
   })
 

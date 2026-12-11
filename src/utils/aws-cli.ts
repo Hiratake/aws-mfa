@@ -9,11 +9,14 @@ export const exec = async (
   args:
     | ['configure', 'list-profiles' | 'get' | 'set', ...string[]]
     | ['sts', 'get-session-token', ...string[]],
-  { allowStderr = false } = {},
+  {
+    allowStderr = false,
+    env,
+  }: { allowStderr?: boolean; env?: NodeJS.ProcessEnv } = {},
 ) => {
   /** エラー表示用の固定サブコマンド名 */
   const operation = `aws ${args[0]} ${args[1]}`
-  const { stdout, stderr } = await execFileAsync('aws', args).catch(
+  const { stdout, stderr } = await execFileAsync('aws', args, { env }).catch(
     (error: unknown) => {
       /** 秘密値を含まない終了コード */
       const code =

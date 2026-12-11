@@ -74,7 +74,7 @@ test('認証に成功すると、MFA 用のプロファイル名が返る', asyn
 - 各モックには、何をモックするかを JSDoc コメントに記述します。
 - `vi.hoisted` のコールバックはインポートより先に実行されるため、コールバック内でインポートした値を参照しないようにします。
 - `beforeEach` で `vi.resetAllMocks()` を実行し、呼び出し履歴を消去してモックの実装を初期状態に戻します。`vi.fn(implementation)` で渡した初期実装は、リセット後も使用されます。個別のテストで必要な戻り値や実装は、そのテストの準備で設定します。
-- AWS CLI の呼び出しは `src/utils/index.ts` の `exec` をモックします。対話入力が必要なケースでは `consola.prompt` をモックします。プロファイル名、MFA コード、AWS CLI の応答には架空の値を使い、実際の AWS API は呼び出しません。
+- AWS CLI の呼び出しは `src/utils/aws-cli.ts` の `exec` をモックします。対話入力が必要なケースでは `consola.prompt` をモックします。プロファイル名、MFA コード、AWS CLI の応答には架空の値を使い、実際の AWS API は呼び出しません。
 - CLI を子プロセスで起動するテストでは、代替の `aws` を置いた一時ディレクトリを `PATH` の先頭に追加します。設定ファイルを使う場合は、`AWS_CONFIG_FILE` と `AWS_SHARED_CREDENTIALS_FILE` を一時ファイルに向けます。実際の AWS 認証情報を環境変数から引き継がず、テストの終了後に一時ファイルを削除します。
 
 ## Commands

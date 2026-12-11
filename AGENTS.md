@@ -14,7 +14,8 @@
 │   ├── types/
 │   │   └── index.ts  # `MFAOptions` と `MFAReturn` の型定義
 │   ├── utils/
-│   │   └── index.ts  # AWS CLI の呼び出しに使う子プロセス実行処理
+│   │   ├── aws-cli.ts      # AWS CLI の呼び出しに使う子プロセス実行処理
+│   │   └── credentials.ts  # 認証情報ファイルのロックと置き換え
 │   ├── cli.ts        # CLI の引数、出力、終了ステータスを扱うエントリーポイント
 │   ├── index.ts      # `mfa()` と関連する型を公開するエントリーポイント
 │   └── mfa.ts        # プロファイルの選択、対話入力、AWS STS での認証、プロファイルへの保存

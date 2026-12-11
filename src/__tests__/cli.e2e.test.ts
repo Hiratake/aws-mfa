@@ -14,6 +14,20 @@ import { build } from 'tsdown'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { credentials, mfaOptions } from './fixtures/mfa'
 
+/** 更新対象の前後に別プロファイルがある認証情報ファイル */
+const originalCredentials = `[example]
+aws_access_key_id = source-key
+
+[example-mfa]
+aws_access_key_id = old-access-key
+aws_secret_access_key = old-secret-key
+aws_session_token = old-session-token
+
+[other]
+# 維持される設定
+aws_access_key_id = other-key
+`
+
 /** 代替 aws を使って、ビルド済み CLI を独立したプロセスで起動する */
 const runCli = async (
   entry: string,
@@ -24,6 +38,8 @@ const runCli = async (
   const directory = mkdtempSync(join(tmpdir(), 'aws-mfa-cli-'))
 
   try {
+    const credentialsFile = join(directory, 'credentials')
+    writeFileSync(credentialsFile, originalCredentials, { mode: 0o600 })
     /** 代替 aws の実行スクリプト */
     const fakeAws = readFileSync(
       new URL('./fixtures/fake-aws.mjs', import.meta.url),
@@ -61,7 +77,7 @@ const runCli = async (
           PATH: [directory, dirname(process.execPath)].join(delimiter),
           SystemRoot: process.env.SystemRoot,
           AWS_CONFIG_FILE: join(directory, 'config'),
-          AWS_SHARED_CREDENTIALS_FILE: join(directory, 'credentials'),
+          AWS_SHARED_CREDENTIALS_FILE: credentialsFile,
           AWS_MFA_TEST_PROFILE: mfaOptions.profile,
           AWS_MFA_TEST_CREDENTIALS: JSON.stringify(credentials),
           AWS_MFA_TEST_FAILURE: failure,
@@ -90,6 +106,7 @@ const runCli = async (
       stdout,
       stderr,
       stsCalled: existsSync(join(directory, 'sts-called')),
+      savedCredentials: readFileSync(credentialsFile, 'utf8'),
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -139,19 +156,48 @@ describe('aws-mfa', () => {
     expect(result.status).toBe(1)
   })
 
+  test('一時認証情報を更新すると、他のプロファイルが保持される', async () => {
+    // 準備
+    const entry = join(buildDirectory, 'cli.mjs')
+    // 実行
+    const result = await runCli(entry)
+    // 検証
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.savedCredentials).toBe(
+      originalCredentials
+        .replace('old-access-key', credentials.AccessKeyId)
+        .replace('old-secret-key', credentials.SecretAccessKey)
+        .replace('old-session-token', credentials.SessionToken),
+    )
+  })
+
+  test('一時認証情報の2項目目の書き込みに失敗すると、更新前のファイルが保持される', async () => {
+    // 準備
+    const entry = join(buildDirectory, 'cli.mjs')
+    // 実行
+    const result = await runCli(entry, 'save')
+    // 検証
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Failed to save temporary credentials.')
+    expect(result.savedCredentials).toBe(originalCredentials)
+  })
+
   test.each([
-    { failure: 'sts', operation: 'aws sts get-session-token' },
-    { failure: 'save', operation: 'aws configure set' },
+    {
+      failure: 'sts',
+      message: 'aws sts get-session-token failed (exit code 42).',
+    },
+    { failure: 'save', message: 'Failed to save temporary credentials.' },
   ] as const)(
-    '$operation が失敗すると、出力に MFA コードと一時認証情報が含まれない',
-    async ({ failure, operation }) => {
+    '$failure 処理が失敗すると、出力に MFA コードと一時認証情報が含まれない',
+    async ({ failure, message }) => {
       // 準備
       const entry = join(buildDirectory, 'cli.mjs')
       // 実行
       const result = await runCli(entry, failure)
       // 検証
       expect(result.status).toBe(1)
-      expect(result.stderr).toContain(`${operation} failed (exit code 42).`)
+      expect(result.stderr).toContain(message)
       for (const secret of [
         mfaOptions.code,
         credentials.AccessKeyId,
