@@ -1,8 +1,8 @@
 export type MFAOptions = {
   /** 使用するプロファイル名 */
   profile: string
-  /** リージョン */
-  region: string
+  /** 明示すると STS 呼び出しと保存先プロファイルの両方に適用するリージョン */
+  region?: string
   /** シリアルナンバー */
   serialNumber: string
   /** MFAコード */

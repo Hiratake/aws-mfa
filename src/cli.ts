@@ -20,7 +20,7 @@ const main = defineCommand({
     },
     region: {
       type: 'string',
-      description: 'Use a specific AWS region.',
+      description: 'Use this AWS region for STS and the generated profile.',
       default: '',
     },
     serialNumber: {
