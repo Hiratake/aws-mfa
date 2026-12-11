@@ -38,6 +38,7 @@ pn lint           # ESLint でコードをチェックする
 pn lint:fix       # ESLint でコードを修正する
 pn typechck       # TypeScript の型をチェックする
 pn format         # Prettier でコードを整形する
+pn test           # 全てのテストを実行する
 ```
 
 ## General Rules
