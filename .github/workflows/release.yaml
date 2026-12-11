@@ -49,14 +49,17 @@ jobs:
   publish:
     name: Publish to npm
     needs: [release-please, verify]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        node: [26]
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write # to enable npm trusted publishing and provenance
     env:
       NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,7 +69,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@26
+          runtime: node@${{ matrix.node }}
           require-lockfile: true
       - name: Setup npm
         run: pnpm add --global npm@12.2.3
