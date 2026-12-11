@@ -35,27 +35,25 @@
   "devDependencies": {
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
+    "@commitlint/types": "21.3.0",
     "@eslint/js": "10.0.1",
-    "@semantic-release/changelog": "7.0.0",
-    "@semantic-release/git": "11.0.1",
     "@types/node": "24.19.4",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.1.9",
     "globals": "17.15.0",
     "lefthook": "2.3.1",
     "prettier": "3.10.2",
-    "semantic-release": "26.0.1",
     "tsdown": "0.23.8",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0"
   },
   "scripts": {
+    "aws-mfa": "jiti src/cli",
     "build": "tsdown",
-    "prepack": "tsdown",
     "lint": "eslint \"**/*.{js,cjs,mjs,ts,cts,mts}\"",
     "lint:fix": "eslint \"**/*.{js,cjs,mjs,ts,cts,mts}\" --fix",
-    "format": "prettier \"**/!(*.md)\" -wu",
     "typecheck": "tsc",
-    "aws-mfa": "jiti src/cli"
+    "format": "prettier \"**/!(*.md)\" -wu",
+    "prepack": "pnpm build"
   }
 }

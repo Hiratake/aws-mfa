@@ -31,6 +31,8 @@
 - **revert** - コミットの取り消し。
 - **chore** - その他の変更。 typo の修正などの小さな変更。
 
+通常の PR は Squash merge し、PR のタイトルと説明をコミットメッセージに使います。破壊的変更ではタイトルに `!` を付け、説明に `BREAKING CHANGE:` と変更内容を記載します。
+
 ### ⌨️ IDE Setup
 
 このプロジェクトでは、 [Visual Studio Code](https://code.visualstudio.com/) の使用を推奨しています。  
@@ -56,3 +58,17 @@
 これらは、 Git のコミット時に自動的に実行され、適用されます。ただし、 `pnpm install` を実行している場合に限ります。
 
 プロジェクトによっては `ESLint` でコードの整形まで行っているものもありますが、このプロジェクトではそのような設定にはしておりません。
+
+## Release
+
+Release Please は `main` のコミットから次のバージョンを判定し、`package.json` と `CHANGELOG.md` を更新するリリース PR を作成します。公開したいタイミングで、必須チェックがすべて成功したリリース PR をマージします。
+
+Release ワークフローは、作成された GitHub Release のタグが指すコミットで CI を実行します。CI、バージョンの照合、署名監査が成功すると、npm Trusted Publishing で公開します。CI または npm 公開ジョブが失敗した場合は、原因を確認してから同じワークフロー実行の **Re-run failed jobs** を選びます。
+
+### Repository Settings
+
+1. **Settings → General → Pull Requests** で Squash merge を有効にし、既定のコミットメッセージを **Pull request title and description** に設定します。
+2. **Settings → Actions → General** で **Allow GitHub Actions to create and approve pull requests** を有効にします。Release Please が作成・更新した PR で **Approve workflows to run** が表示されたら承認し、チェックを実行します。
+3. **Settings → Rules → Rulesets** で `main` を対象とする有効なブランチルールセットを作成します。**Require a pull request before merging** と **Require status checks to pass before merging** を選びます。通常の PR で一度チェックを実行し、Checks に表示された `Lint`、`Typecheck`、`Build`、`Semantic Title` の実際の名前を登録します。リリース用のバイパスは不要です。
+4. テスト用 PR で、たとえば Conventional Commits に沿わないタイトルがマージをブロックし、タイトルを直してすべてのチェックが通るとマージできることを確認します。
+5. npm の Trusted Publisher で、所有者 `Hiratake`、リポジトリ `aws-mfa`、ワークフローファイル `release.yaml` を確認します。Allowed actions が表示される場合は `npm publish` が許可されていることも確認します。
