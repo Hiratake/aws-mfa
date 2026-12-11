@@ -32,51 +32,11 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   const mfaProfile = getNewProfileName(profile)
 
   if (!region) {
-    region = await (async () => {
-      try {
-        return await getRegion(profile)
-      } catch {
-        // リージョンを設定
-        const input = await consola.prompt('Enter your region', {
-          type: 'text',
-          placeholder: 'ap-northeast-1',
-        })
-        if (!input) {
-          throw new Error('Invalid region.')
-        }
-        const { stderr } = await exec(
-          `aws configure set region "${input}" --profile "${profile}"`,
-        )
-        if (stderr) {
-          throw new Error(stderr)
-        }
-        return input.trim()
-      }
-    })()
+    region = await resolveRegion(profile)
   }
 
   if (!serialNumber) {
-    serialNumber = await (async () => {
-      try {
-        return await getMFASerialNumber(profile)
-      } catch {
-        // シリアルナンバーを設定
-        const input = await consola.prompt('Enter your MFA serial number', {
-          type: 'text',
-          placeholder: 'arn:aws:iam::123456789012:mfa/user',
-        })
-        if (!/^arn:aws:iam::\d{12}:mfa\//.test(input)) {
-          throw new Error('Invalid MFA serial number.')
-        }
-        const { stderr } = await exec(
-          `aws configure set mfa_serial "${input}" --profile "${profile}"`,
-        )
-        if (stderr) {
-          throw new Error(stderr)
-        }
-        return input.trim()
-      }
-    })()
+    serialNumber = await resolveMFASerialNumber(profile)
   }
 
   if (!code) {
@@ -146,6 +106,35 @@ const getNewProfileName = (
 }
 
 /**
+ * リージョンを取得し、取得できない場合は入力された値をプロファイルに保存する
+ * @param profile プロファイル名
+ * @returns 使用するリージョン
+ */
+const resolveRegion = async (
+  profile: MFAOptions['profile'],
+): Promise<string> => {
+  try {
+    return await getRegion(profile)
+  } catch {
+    // リージョンを設定
+    const input = await consola.prompt('Enter your region', {
+      type: 'text',
+      placeholder: 'ap-northeast-1',
+    })
+    if (!input) {
+      throw new Error('Invalid region.')
+    }
+    const { stderr } = await exec(
+      `aws configure set region "${input}" --profile "${profile}"`,
+    )
+    if (stderr) {
+      throw new Error(stderr)
+    }
+    return input.trim()
+  }
+}
+
+/**
  * 指定したプロファイルに設定されたリージョンを取得する
  * @param profile プロファイル名
  * @returns 設定済みのリージョン
@@ -158,6 +147,35 @@ const getRegion = async (profile: MFAOptions['profile']): Promise<string> => {
     throw new Error(stderr)
   }
   return stdout.trim()
+}
+
+/**
+ * MFA シリアル番号を取得し、取得できない場合は入力された値をプロファイルに保存する
+ * @param profile プロファイル名
+ * @returns 使用する MFA シリアル番号
+ */
+const resolveMFASerialNumber = async (
+  profile: MFAOptions['profile'],
+): Promise<string> => {
+  try {
+    return await getMFASerialNumber(profile)
+  } catch {
+    // シリアルナンバーを設定
+    const input = await consola.prompt('Enter your MFA serial number', {
+      type: 'text',
+      placeholder: 'arn:aws:iam::123456789012:mfa/user',
+    })
+    if (!/^arn:aws:iam::\d{12}:mfa\//.test(input)) {
+      throw new Error('Invalid MFA serial number.')
+    }
+    const { stderr } = await exec(
+      `aws configure set mfa_serial "${input}" --profile "${profile}"`,
+    )
+    if (stderr) {
+      throw new Error(stderr)
+    }
+    return input.trim()
+  }
 }
 
 /**

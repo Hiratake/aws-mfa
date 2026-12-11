@@ -16,3 +16,29 @@ export const credentials = {
   SessionToken: 'example-session-token',
   Expiration: '2026-01-01T12:00:00Z',
 }
+
+/** リージョンと MFA シリアル番号の取得・入力・保存に使うテストデータ */
+export const profileSettings = [
+  {
+    label: 'リージョン',
+    option: 'region',
+    setting: 'region',
+    input: 'ap-northeast-3',
+    lookupCommand: 'aws configure get region --profile "example" --output text',
+    expectedCommandFragment:
+      'aws configure set region "ap-northeast-3" --profile "example-mfa"',
+    invalidInput: '',
+    validationError: 'Invalid region.',
+  },
+  {
+    label: 'MFA シリアル番号',
+    option: 'serialNumber',
+    setting: 'mfa_serial',
+    input: 'arn:aws:iam::123456789012:mfa/another-device',
+    lookupCommand: 'aws configure get mfa_serial --profile "example"',
+    expectedCommandFragment:
+      '--serial-number "arn:aws:iam::123456789012:mfa/another-device"',
+    invalidInput: 'invalid-serial-number',
+    validationError: 'Invalid MFA serial number.',
+  },
+] as const

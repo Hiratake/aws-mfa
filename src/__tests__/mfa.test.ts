@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { credentials, mfaOptions } from './fixtures/mfa'
+import { credentials, mfaOptions, profileSettings } from './fixtures/mfa'
 import { mfa } from '../index'
 
 /** 認証処理と外部との入出力を置き換えるモック */
@@ -89,20 +89,30 @@ describe('mfa', () => {
     )
   })
 
-  test.each([
-    {
-      label: 'リージョン',
-      option: 'region',
-      setting: 'region',
-      input: 'ap-northeast-1',
+  test.each(profileSettings)(
+    '$labelが設定済みの場合、対話入力なしで設定値が使われる',
+    async ({ option, input, lookupCommand, expectedCommandFragment }) => {
+      // 準備
+      mocks.exec
+        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+        .mockResolvedValueOnce({ stdout: `${input}\n`, stderr: '' })
+        .mockResolvedValueOnce({
+          stdout: JSON.stringify(credentials),
+          stderr: '',
+        })
+        .mockResolvedValue({ stdout: '', stderr: '' })
+      // 実行
+      await mfa({ ...mfaOptions, [option]: '' })
+      // 検証
+      expect(mocks.prompt).not.toHaveBeenCalled()
+      expect(mocks.exec).toHaveBeenCalledWith(lookupCommand)
+      expect(mocks.exec).toHaveBeenCalledWith(
+        expect.stringContaining(expectedCommandFragment),
+      )
     },
-    {
-      label: 'MFA シリアル番号',
-      option: 'serialNumber',
-      setting: 'mfa_serial',
-      input: 'arn:aws:iam::123456789012:mfa/example',
-    },
-  ] as const)(
+  )
+
+  test.each(profileSettings)(
     '未設定の$labelを入力すると、元のプロファイルに保存される',
     async ({ option, setting, input }) => {
       // 準備
@@ -122,6 +132,46 @@ describe('mfa', () => {
       // 検証
       expect(mocks.exec).toHaveBeenCalledWith(
         `aws configure set ${setting} "${input}" --profile "example"`,
+      )
+    },
+  )
+
+  test.each(profileSettings)(
+    '無効な$labelを入力すると、設定が保存されずエラーになる',
+    async ({ option, invalidInput, validationError }) => {
+      // 準備
+      mocks.exec
+        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+        .mockRejectedValueOnce(new Error('Setting not found.'))
+      mocks.prompt.mockResolvedValueOnce(invalidInput)
+      // 実行・検証
+      await expect(mfa({ ...mfaOptions, [option]: '' })).rejects.toThrow(
+        validationError,
+      )
+      expect(mocks.exec).not.toHaveBeenCalledWith(
+        expect.stringMatching(/^aws configure set /),
+      )
+    },
+  )
+
+  test.each(profileSettings)(
+    '$labelの保存に失敗すると、STS を呼び出す前にエラーになる',
+    async ({ option, input }) => {
+      // 準備
+      mocks.exec
+        .mockResolvedValueOnce({ stdout: 'example\n', stderr: '' })
+        .mockRejectedValueOnce(new Error('Setting not found.'))
+        .mockResolvedValueOnce({
+          stdout: '',
+          stderr: 'Failed to save setting.',
+        })
+      mocks.prompt.mockResolvedValueOnce(input)
+      // 実行・検証
+      await expect(mfa({ ...mfaOptions, [option]: '' })).rejects.toThrow(
+        'Failed to save setting.',
+      )
+      expect(mocks.exec).not.toHaveBeenCalledWith(
+        expect.stringMatching(/^aws sts /),
       )
     },
   )
