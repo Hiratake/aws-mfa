@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 
 /** CLI が実行した AWS コマンドとサブコマンド */
@@ -23,12 +23,29 @@ switch (`${command} ${subcommand}`) {
     }
     console.log(process.env.AWS_MFA_TEST_CREDENTIALS)
     break
-  case 'configure set':
-    if (process.env.AWS_MFA_TEST_FAILURE === 'save') {
+  case 'configure set': {
+    const [key, value, , profile] = args
+    if (
+      process.env.AWS_MFA_TEST_FAILURE === 'save' &&
+      key === 'aws_secret_access_key'
+    ) {
       console.error(process.env.AWS_MFA_TEST_CREDENTIALS)
       process.exitCode = 42
+    } else if (key.startsWith('aws_')) {
+      const file = process.env.AWS_SHARED_CREDENTIALS_FILE
+      if (!file) throw new Error('Missing test credentials file.')
+      const sections = readFileSync(file, 'utf8').split(/(?=^\[)/m)
+      const index = sections.findIndex((section) =>
+        section.startsWith(`[${profile}]\n`),
+      )
+      sections[index] = sections[index].replace(
+        new RegExp(`^${key} = .*$`, 'm'),
+        `${key} = ${value}`,
+      )
+      writeFileSync(file, sections.join(''))
     }
     break
+  }
   default:
     console.error('Unexpected AWS command.')
     process.exitCode = 2

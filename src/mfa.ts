@@ -1,6 +1,7 @@
 import type { MFAOptions, MFAReturn } from './types'
 import { consola } from 'consola'
-import { exec } from './utils'
+import { exec } from './utils/aws-cli'
+import { updateCredentials } from './utils/credentials'
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** 設定済みプロファイルリスト */
@@ -55,17 +56,20 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** AWS STS による一時的な認証情報 */
   const token = await getToken(profile, serialNumber, code)
 
-  for (const [key, value] of Object.entries({
-    aws_access_key_id: token.AccessKeyId,
-    aws_secret_access_key: token.SecretAccessKey,
-    aws_session_token: token.SessionToken,
-    region,
-    output: 'json',
-  })) {
-    await exec(['configure', 'set', key, value, '--profile', mfaProfile], {
-      allowStderr: true,
-    })
-  }
+  await updateCredentials(async (env) => {
+    for (const [key, value] of Object.entries({
+      aws_access_key_id: token.AccessKeyId,
+      aws_secret_access_key: token.SecretAccessKey,
+      aws_session_token: token.SessionToken,
+      region,
+      output: 'json',
+    })) {
+      await exec(['configure', 'set', key, value, '--profile', mfaProfile], {
+        allowStderr: true,
+        env,
+      })
+    }
+  })
 
   return { profile: mfaProfile, expiration: token.Expiration }
 }
