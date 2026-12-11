@@ -49,7 +49,15 @@ export const profileSettings = [
     option: 'serialNumber',
     setting: 'mfa_serial',
     input: 'arn:aws:iam::123456789012:mfa/another-device',
-    lookupCommand: ['configure', 'get', 'mfa_serial', '--profile', 'example'],
+    lookupCommand: [
+      'configure',
+      'get',
+      'mfa_serial',
+      '--profile',
+      'example',
+      '--output',
+      'text',
+    ],
     expectedArguments: [
       'sts',
       'get-session-token',
