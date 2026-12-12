@@ -1,8 +1,11 @@
+import type { DatabaseSync } from 'node:sqlite'
 import { constants } from 'node:fs'
 import {
   access,
+  chmod,
   lstat,
   mkdir,
+  mkdtemp,
   readFile,
   realpath,
   rename,
@@ -61,17 +64,92 @@ const readCredentials = async (file: string) => {
   }
 }
 
-/** 同じ認証情報ファイルを更新する aws-mfa の実行を直列化する */
-const acquireLock = async (directory: string) => {
+/** 保存ロックの競合を他の保存エラーから区別する */
+class ProfileLockError extends Error {}
+
+/** 専用ファイル上の SQLite 排他トランザクションで OS のロックを取得する */
+const acquireLock = async (lock: DatabaseSync) => {
   const deadline = Date.now() + 3000
   for (;;) {
     try {
-      await mkdir(directory, { mode: 0o700 })
+      lock.exec('BEGIN EXCLUSIVE')
       return
     } catch (error) {
-      if (!hasCode(error, 'EEXIST') || Date.now() >= deadline) throw error
+      // SQLite の SQLITE_BUSY は他の接続がロックを保持している状態
+      if (!(
+        error instanceof Error &&
+        'errcode' in error &&
+        error.errcode === 5
+      ))
+        throw error
+      if (Date.now() >= deadline) {
+        throw new ProfileLockError(
+          'AWS profile files are locked by another process.',
+          { cause: error },
+        )
+      }
       await setTimeout(50)
     }
+  }
+}
+
+/** ロック用ファイルは同じパスを使い続け、接続を閉じてロックを解放する */
+const withProfileLock = async (file: string, update: () => Promise<void>) => {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  const path = `${file}.aws-mfa.lock`
+  try {
+    if ((await lstat(path)).isDirectory()) {
+      throw new ProfileLockError(
+        'A legacy AWS MFA lock directory exists. Check that all aws-mfa processes have stopped before removing it.',
+      )
+    }
+  } catch (error) {
+    if (!hasCode(error, 'ENOENT')) throw error
+  }
+  const { DatabaseSync } = await import('node:sqlite')
+  const lock = new DatabaseSync(path, { timeout: 0 })
+  try {
+    await acquireLock(lock)
+    await update()
+  } finally {
+    lock.close()
+  }
+}
+
+/** 置き換え先と同じファイルシステムに、実行ごとの作業用コピーを作成する */
+const withStagedFile = async (
+  file: string,
+  update: (staged: {
+    path: string
+    checkUnchanged: () => Promise<void>
+    commit: () => Promise<void>
+  }) => Promise<void>,
+  preserveMode = false,
+) => {
+  const directory = await mkdtemp(join(dirname(file), '.aws-mfa-'))
+  try {
+    const original = await readCredentials(file)
+    if (original) await access(file, constants.W_OK)
+    const path = join(directory, 'profile')
+    await writeFile(path, original ?? '', { mode: 0o600, flag: 'wx' })
+    await update({
+      path,
+      checkUnchanged: async () => {
+        const current = await readCredentials(file)
+        if (original ? !current?.equals(original) : current !== undefined) {
+          throw new Error('AWS profile file was modified.')
+        }
+      },
+      commit: async () => {
+        const contents = await readFile(path)
+        if (original ? contents.equals(original) : contents.length === 0) return
+        if (preserveMode && original)
+          await chmod(path, (await stat(file)).mode & 0o777)
+        await rename(path, file)
+      },
+    })
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -83,28 +161,32 @@ export const updateCredentials = async (
     const paths = profilePaths()
     const file = await resolveFile(paths.credentials)
     const config = await resolveFile(paths.config)
-    const directory = `${file}.aws-mfa.lock`
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    await acquireLock(directory)
-    try {
-      const original = await readCredentials(file)
-      if (original) await access(file, constants.W_OK)
-      const staged = join(directory, 'credentials')
-      await writeFile(staged, original ?? '', { mode: 0o600, flag: 'wx' })
-      await update({
-        ...process.env,
-        AWS_SHARED_CREDENTIALS_FILE: staged,
-        ...(config === file ? { AWS_CONFIG_FILE: staged } : {}),
+    // 同じ設定ファイルを使う場合も、パス順でロックして待ち合わせを避ける
+    const [first, second] = [...new Set([file, config])].sort()
+    const save = () =>
+      withStagedFile(file, async (credentials) => {
+        const saveFiles = async (settings: typeof credentials) => {
+          await update({
+            ...process.env,
+            AWS_SHARED_CREDENTIALS_FILE: credentials.path,
+            AWS_CONFIG_FILE: settings.path,
+          })
+          await credentials.checkUnchanged()
+          if (settings !== credentials) {
+            await settings.checkUnchanged()
+            await settings.commit()
+          }
+          await credentials.commit()
+        }
+        if (second) await withStagedFile(config, saveFiles, true)
+        else await saveFiles(credentials)
       })
-      const current = await readCredentials(file)
-      if (original ? !current?.equals(original) : current !== undefined) {
-        throw new Error('Credentials file was modified.')
-      }
-      await rename(staged, file)
-    } finally {
-      await rm(directory, { recursive: true, force: true }).catch(() => {})
-    }
-  } catch {
-    throw new Error('Failed to save temporary credentials.')
+    await withProfileLock(
+      first,
+      second ? () => withProfileLock(second, save) : save,
+    )
+  } catch (error) {
+    if (error instanceof ProfileLockError) throw error
+    throw new Error('Failed to save temporary credentials.', { cause: error })
   }
 }
