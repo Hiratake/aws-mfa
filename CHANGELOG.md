@@ -5,6 +5,19 @@
 
 * **deps:** update all non-major dependencies ([#92](https://github.com/Hiratake/aws-mfa/issues/92)) ([abdc011](https://github.com/Hiratake/aws-mfa/commit/abdc01104245067ca462a0e5faaa333256ecdfe2))
 
+## [2.0.1](https://github.com/Hiratake/aws-mfa/compare/v2.0.0...v2.0.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* シェルを介さず AWS CLI を実行しエラー出力から秘密値を除く ([#146](https://github.com/Hiratake/aws-mfa/issues/146)) ([2209e1a](https://github.com/Hiratake/aws-mfa/commit/2209e1a25774ca842155ca58c9db0c395b12cb62))
+* プロファイル一覧で CRLF の改行に対応する ([#152](https://github.com/Hiratake/aws-mfa/issues/152)) ([2d34c6b](https://github.com/Hiratake/aws-mfa/commit/2d34c6bca9c30c59a45d0cf91b0261f8994df380))
+* プロファイル設定の未登録と読み取りエラーを区別する ([#150](https://github.com/Hiratake/aws-mfa/issues/150)) ([c435cb7](https://github.com/Hiratake/aws-mfa/commit/c435cb771168d3da458014b525cbeb095afdc233))
+* 一時認証情報をまとめて安全に更新する ([#148](https://github.com/Hiratake/aws-mfa/issues/148)) ([68093bd](https://github.com/Hiratake/aws-mfa/commit/68093bd17a5edc0eebfeb282d713fb61db169c32))
+* 強制終了で解放される OS の保存ロックを使う ([#153](https://github.com/Hiratake/aws-mfa/issues/153)) ([aace986](https://github.com/Hiratake/aws-mfa/commit/aace9868febe202310c6ae3df1b34c09aaa688f3))
+* 明示したリージョンを STS 呼び出しにも適用する ([#149](https://github.com/Hiratake/aws-mfa/issues/149)) ([4db4af6](https://github.com/Hiratake/aws-mfa/commit/4db4af693a9bdb90b8ed7abef49b466a982aaaa9))
+* 認証情報の保存に失敗したら設定ファイルを復元する ([#154](https://github.com/Hiratake/aws-mfa/issues/154)) ([940a737](https://github.com/Hiratake/aws-mfa/commit/940a737b5156a29dc7a295579f60928b5b491607))
+
 ## [2.0.0](https://github.com/Hiratake/aws-mfa/compare/v1.1.5...v2.0.0) (2026-12-11)
 
 
