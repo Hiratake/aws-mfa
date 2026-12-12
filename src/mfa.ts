@@ -1,4 +1,4 @@
-import type { MFAOptions, MFAReturn } from './types'
+import type { MFAInput, MFAReturn } from './types'
 import { consola } from 'consola'
 import { exec } from './utils/aws-cli'
 import {
@@ -6,7 +6,7 @@ import {
   updateCredentials,
 } from './utils/credentials'
 
-export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
+export const mfa = async (options: MFAInput): Promise<MFAReturn> => {
   /** 設定済みプロファイルリスト */
   const profiles = await getProfiles()
   /** 使用するプロファイル名 */
@@ -101,9 +101,7 @@ const getProfiles = async () => {
  * @param profile プロファイル名
  * @returns プロファイル名に `-mfa` を付与したプロファイル名
  */
-const getNewProfileName = (
-  profile: MFAOptions['profile'],
-): MFAOptions['profile'] => {
+const getNewProfileName = (profile: string) => {
   return `${profile}-mfa`
 }
 
@@ -168,7 +166,7 @@ const promptForProfileSetting = async (
  * @returns 一時的な認証情報
  */
 const getToken = async (
-  profile: MFAOptions['profile'],
+  profile: string,
   serialNumber: string,
   code: string,
   region?: string,
