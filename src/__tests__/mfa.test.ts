@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { MFAInput, MFAOptions, MFAReturn } from '../index'
+import { beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { credentials, mfaOptions, profileSettings } from './fixtures/mfa'
 import { mfa } from '../index'
 
@@ -64,6 +65,57 @@ describe('mfa', () => {
         profile: 'example-mfa',
         expiration: '2026-01-01T12:00:00Z',
       })
+    },
+  )
+
+  test.each([
+    { label: '項目を省略した場合', options: {} },
+    {
+      label: '空文字と quiet を指定した場合',
+      options: { profile: '', serialNumber: '', code: '', quiet: true },
+    },
+  ] satisfies { label: string; options: MFAInput }[])(
+    '$label、プロファイルの選択と MFA コード入力で認証できる',
+    async ({ options }) => {
+      // 準備
+      const { profile, region, serialNumber } = mfaOptions
+      mocks.exec
+        .mockResolvedValueOnce(`${profile}\n`)
+        .mockResolvedValueOnce(`${region}\n`)
+        .mockResolvedValueOnce(`${serialNumber}\n`)
+        .mockResolvedValueOnce(JSON.stringify(credentials))
+        .mockResolvedValue('')
+      mocks.prompt
+        .mockResolvedValueOnce(profile)
+        .mockResolvedValueOnce('012345')
+      // 実行
+      const result = await mfa(options)
+      // 検証
+      expectTypeOf<MFAOptions>().toEqualTypeOf<{
+        profile: string
+        region?: string
+        serialNumber: string
+        code: string
+        quiet: boolean
+      }>()
+      expectTypeOf(result).toEqualTypeOf<MFAReturn>()
+      expect(mocks.prompt.mock.calls.map(([message]) => message)).toEqual([
+        'Select a profile',
+        'Enter your MFA code',
+      ])
+      expect(mocks.exec).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          'sts',
+          'get-session-token',
+          '--profile',
+          profile,
+          '--serial-number',
+          serialNumber,
+          '--token-code',
+          '012345',
+        ]),
+      )
+      expect(result.profile).toBe('example-mfa')
     },
   )
 

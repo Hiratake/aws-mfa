@@ -60,17 +60,12 @@ npm install @hiratake/aws-mfa
 ```js
 import { mfa } from '@hiratake/aws-mfa'
 
-const { profile, expiration } = await mfa({
-  profile: 'your-profile',
-  serialNumber: '',
-  code: '',
-  quiet: false,
-})
+const { profile, expiration } = await mfa({ profile: 'your-profile' })
 
 console.log(profile, expiration)
 ```
 
-この例では、`serialNumber` の空文字で元のプロファイルの `mfa_serial` を参照し、`code` の空文字で MFA コードの入力を求めます。コードをプログラムから渡す場合は、先頭のゼロを保持できるよう文字列で指定してください。認証に成功すると、保存先のプロファイル名と一時認証情報の有効期限が返ります。
+この例では、`serialNumber` を省略しているため元のプロファイルの `mfa_serial` を参照し、`code` を省略しているため MFA コードの入力を求めます。`profile` も省略すると、一覧から選択できます。コードをプログラムから渡す場合は、先頭のゼロを保持できるよう文字列で指定してください。認証に成功すると、保存先のプロファイル名と一時認証情報の有効期限が返ります。
 
 ## 📃 License
 
