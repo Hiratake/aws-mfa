@@ -11,6 +11,7 @@ import {
   rename,
   rm,
   stat,
+  unlink,
   writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -67,6 +68,9 @@ const readCredentials = async (file: string) => {
 /** 保存ロックの競合を他の保存エラーから区別する */
 class ProfileLockError extends Error {}
 
+/** 設定を復元できなかった場合は通常の保存エラーと区別する */
+class ProfileRestoreError extends Error {}
+
 /** 専用ファイル上の SQLite 排他トランザクションで OS のロックを取得する */
 const acquireLock = async (lock: DatabaseSync) => {
   const deadline = Date.now() + 3000
@@ -122,7 +126,9 @@ const withStagedFile = async (
   update: (staged: {
     path: string
     checkUnchanged: () => Promise<void>
-    commit: () => Promise<void>
+    commit: (options?: {
+      restoreOnFailure: boolean
+    }) => Promise<(() => Promise<boolean>) | undefined>
   }) => Promise<void>,
   preserveMode = false,
 ) => {
@@ -140,12 +146,29 @@ const withStagedFile = async (
           throw new Error('AWS profile file was modified.')
         }
       },
-      commit: async () => {
+      commit: async ({ restoreOnFailure } = { restoreOnFailure: false }) => {
         const contents = await readFile(path)
         if (original ? contents.equals(original) : contents.length === 0) return
-        if (preserveMode && original)
-          await chmod(path, (await stat(file)).mode & 0o777)
+        const mode =
+          preserveMode && original ? (await stat(file)).mode & 0o777 : undefined
+        if (mode !== undefined) await chmod(path, mode)
+
+        // 復元用コピーの準備が完了してから設定を置き換える
+        const backup = join(directory, 'original')
+        if (restoreOnFailure && original) {
+          await writeFile(backup, original, { mode: 0o600, flag: 'wx' })
+          if (mode !== undefined) await chmod(backup, mode)
+        }
         await rename(path, file)
+        if (!restoreOnFailure) return
+
+        return async () => {
+          const current = await readCredentials(file)
+          if (!current?.equals(contents)) return false
+          if (original) await rename(backup, file)
+          else await unlink(file)
+          return true
+        }
       },
     })
   } finally {
@@ -172,11 +195,33 @@ export const updateCredentials = async (
             AWS_CONFIG_FILE: settings.path,
           })
           await credentials.checkUnchanged()
-          if (settings !== credentials) {
-            await settings.checkUnchanged()
-            await settings.commit()
+          if (settings === credentials) {
+            await credentials.commit()
+            return
           }
-          await credentials.commit()
+          await settings.checkUnchanged()
+          const restoreSettings = await settings.commit({
+            restoreOnFailure: true,
+          })
+          try {
+            await credentials.commit()
+          } catch (error) {
+            const restored = await restoreSettings?.().catch(
+              (restoreError: unknown) => {
+                throw new ProfileRestoreError(
+                  'Failed to save temporary credentials and restore the AWS config file.',
+                  { cause: new AggregateError([error, restoreError]) },
+                )
+              },
+            )
+            if (restored === false) {
+              throw new ProfileRestoreError(
+                'Failed to save temporary credentials. The AWS config file changed before it could be restored.',
+                { cause: error },
+              )
+            }
+            throw error
+          }
         }
         if (second) await withStagedFile(config, saveFiles, true)
         else await saveFiles(credentials)
@@ -186,7 +231,11 @@ export const updateCredentials = async (
       second ? () => withProfileLock(second, save) : save,
     )
   } catch (error) {
-    if (error instanceof ProfileLockError) throw error
+    if (
+      error instanceof ProfileLockError ||
+      error instanceof ProfileRestoreError
+    )
+      throw error
     throw new Error('Failed to save temporary credentials.', { cause: error })
   }
 }
