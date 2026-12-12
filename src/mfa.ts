@@ -91,7 +91,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
 const getProfiles = async () => {
   const stdout = await exec(['configure', 'list-profiles'])
   return stdout
-    .split('\n')
+    .split(/\r?\n/)
     .filter((profile) => profile)
     .filter((profile) => !/-mfa$/.test(profile))
 }
