@@ -30,9 +30,9 @@ vi.mock('../utils/credentials', () => ({
 vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
 
 /** AWS CLI がプロファイル一覧と一時認証情報を返し、設定の保存に成功する */
-const mockSuccessfulAuthentication = () => {
+const mockSuccessfulAuthentication = (profiles = 'example\n') => {
   mocks.exec
-    .mockResolvedValueOnce('example\n')
+    .mockResolvedValueOnce(profiles)
     .mockResolvedValueOnce(JSON.stringify(credentials))
     .mockResolvedValue('')
 }
@@ -47,17 +47,25 @@ describe('mfa', () => {
     mocks.updateCredentials.mockImplementation((update) => update({}))
   })
 
-  test('認証に成功すると、MFA 用のプロファイル名と有効期限が返る', async () => {
-    // 準備
-    mockSuccessfulAuthentication()
-    // 実行
-    const result = await mfa(mfaOptions)
-    // 検証
-    expect(result).toEqual({
-      profile: 'example-mfa',
-      expiration: '2026-01-01T12:00:00Z',
-    })
-  })
+  test.each([
+    { label: 'LF', newline: '\n' },
+    { label: 'CRLF', newline: '\r\n' },
+  ])(
+    'プロファイル一覧が $label 区切りでも、指定したプロファイルで認証できる',
+    async ({ newline }) => {
+      // 準備
+      mockSuccessfulAuthentication(
+        `other${newline}${mfaOptions.profile}${newline}`,
+      )
+      // 実行
+      const result = await mfa(mfaOptions)
+      // 検証
+      expect(result).toEqual({
+        profile: 'example-mfa',
+        expiration: '2026-01-01T12:00:00Z',
+      })
+    },
+  )
 
   test('リージョンを明示すると、STS と保存先の両方に適用される', async () => {
     // 準備
