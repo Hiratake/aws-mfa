@@ -20,8 +20,9 @@ aws_access_key_id = source-key
 
 [example-mfa]
 aws_access_key_id = old-access-key
-aws_secret_access_key = old-secret-key
+AWS_SECRET_ACCESS_KEY : old-secret-key
 aws_session_token = old-session-token
+  old-token-continuation
 
 [other]
 # 維持される設定
@@ -35,14 +36,20 @@ const runCli = async (
     failure,
     quiet = false,
     region = mfaOptions.region,
-  }: { failure?: 'sts' | 'save'; quiet?: boolean; region?: string } = {},
+    initialCredentials = originalCredentials,
+  }: {
+    failure?: 'sts' | 'save'
+    quiet?: boolean
+    region?: string
+    initialCredentials?: string
+  } = {},
 ) => {
   /** AWS コマンドと設定ファイルを隔離する一時ディレクトリ */
   const directory = mkdtempSync(join(tmpdir(), 'aws-mfa-cli-'))
 
   try {
     const credentialsFile = join(directory, 'credentials')
-    writeFileSync(credentialsFile, originalCredentials, { mode: 0o600 })
+    writeFileSync(credentialsFile, initialCredentials, { mode: 0o600 })
     /** 代替 aws の実行スクリプト */
     const fakeAws = readFileSync(
       new URL('./fixtures/fake-aws.mjs', import.meta.url),
@@ -182,22 +189,42 @@ describe('aws-mfa', () => {
     expect(result.stsRegionArgs).toBe(expected)
   })
 
-  test('一時認証情報を更新すると、他のプロファイルが保持される', async () => {
+  test('CRLF の認証情報を更新すると、他のプロファイルと改行が保持される', async () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
+    const initialCredentials = originalCredentials.replaceAll('\n', '\r\n')
     // 実行
-    const result = await runCli(entry)
+    const result = await runCli(entry, { initialCredentials })
     // 検証
     expect(result.status, result.stderr).toBe(0)
     expect(result.savedCredentials).toBe(
-      originalCredentials
+      initialCredentials
         .replace('old-access-key', credentials.AccessKeyId)
         .replace('old-secret-key', credentials.SecretAccessKey)
-        .replace('old-session-token', credentials.SessionToken),
+        .replace(
+          'old-session-token\r\n  old-token-continuation',
+          credentials.SessionToken,
+        ),
     )
   })
 
-  test('一時認証情報の2項目目の書き込みに失敗すると、更新前のファイルが保持される', async () => {
+  test('保存先が未登録の場合、一時認証情報のプロファイルが追加される', async () => {
+    // 準備
+    const entry = join(buildDirectory, 'cli.mjs')
+    const initialCredentials = '[example]\naws_access_key_id = source-key'
+    // 実行
+    const result = await runCli(entry, { initialCredentials })
+    // 検証
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.savedCredentials).toBe(`${initialCredentials}
+[example-mfa]
+aws_access_key_id = ${credentials.AccessKeyId}
+aws_secret_access_key = ${credentials.SecretAccessKey}
+aws_session_token = ${credentials.SessionToken}
+`)
+  })
+
+  test('作業用の設定ファイルへの書き込みに失敗すると、元の認証情報が保持される', async () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
