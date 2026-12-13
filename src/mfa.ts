@@ -5,6 +5,7 @@ import {
   checkProfileFilesReadable,
   updateCredentials,
 } from './utils/credentials'
+import { writeProfileCredentials } from './utils/credentials-file'
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** 設定済みプロファイルリスト */
@@ -67,10 +68,14 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   const token = await getToken(profile, serialNumber, code, requestedRegion)
 
   await updateCredentials(async (env) => {
-    for (const [key, value] of Object.entries({
+    const file = env.AWS_SHARED_CREDENTIALS_FILE
+    if (!file) throw new Error('Missing staged credentials file.')
+    await writeProfileCredentials(file, mfaProfile, {
       aws_access_key_id: token.AccessKeyId,
       aws_secret_access_key: token.SecretAccessKey,
       aws_session_token: token.SessionToken,
+    })
+    for (const [key, value] of Object.entries({
       region,
       output: 'json',
     })) {

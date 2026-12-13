@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 
 /** CLI が実行した AWS コマンドとサブコマンド */
@@ -8,6 +8,20 @@ const [command, subcommand, ...args] =
   process.platform === 'win32'
     ? [basename(process.argv[1]), ...process.argv.slice(2)]
     : process.argv.slice(2)
+
+/** 子プロセスの引数に架空の一時認証情報が含まれた場合は失敗する */
+const { AccessKeyId, SecretAccessKey, SessionToken } = JSON.parse(
+  process.env.AWS_MFA_TEST_CREDENTIALS ?? '{}',
+)
+if (
+  [AccessKeyId, SecretAccessKey, SessionToken].some(
+    (value) =>
+      typeof value === 'string' && args.some((arg) => arg.includes(value)),
+  )
+) {
+  console.error('Unexpected credentials in child process arguments.')
+  process.exit(43)
+}
 
 switch (`${command} ${subcommand}`) {
   case 'configure list-profiles':
@@ -35,25 +49,12 @@ switch (`${command} ${subcommand}`) {
     break
   }
   case 'configure set': {
-    const [key, value, , profile] = args
-    if (
-      process.env.AWS_MFA_TEST_FAILURE === 'save' &&
-      key === 'aws_secret_access_key'
-    ) {
+    const [key] = args
+    if (process.env.AWS_MFA_TEST_FAILURE === 'save' && key === 'output') {
       console.error(process.env.AWS_MFA_TEST_CREDENTIALS)
       process.exitCode = 42
-    } else if (key.startsWith('aws_')) {
-      const file = process.env.AWS_SHARED_CREDENTIALS_FILE
-      if (!file) throw new Error('Missing test credentials file.')
-      const sections = readFileSync(file, 'utf8').split(/(?=^\[)/m)
-      const index = sections.findIndex((section) =>
-        section.startsWith(`[${profile}]\n`),
-      )
-      sections[index] = sections[index].replace(
-        new RegExp(`^${key} = .*$`, 'm'),
-        `${key} = ${value}`,
-      )
-      writeFileSync(file, sections.join(''))
+    } else if (key !== 'region' && key !== 'output') {
+      throw new Error('Unexpected AWS setting.')
     }
     break
   }

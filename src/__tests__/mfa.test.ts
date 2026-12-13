@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   >(),
   /** プロファイルファイルの読み取り可否をモックする */
   checkProfileFilesReadable: vi.fn<() => Promise<void>>(),
+  /** 作業用ファイルへの認証情報の書き込みをモックする */
+  writeProfileCredentials: vi.fn(),
   /** 作業用の認証情報ファイルを使う更新処理をモックする */
   updateCredentials:
     vi.fn<
@@ -26,6 +28,9 @@ vi.mock('../utils/aws-cli', () => ({ exec: mocks.exec }))
 vi.mock('../utils/credentials', () => ({
   checkProfileFilesReadable: mocks.checkProfileFilesReadable,
   updateCredentials: mocks.updateCredentials,
+}))
+vi.mock('../utils/credentials-file', () => ({
+  writeProfileCredentials: mocks.writeProfileCredentials,
 }))
 vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
 
@@ -44,7 +49,9 @@ describe('mfa', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.checkProfileFilesReadable.mockResolvedValue(undefined)
-    mocks.updateCredentials.mockImplementation((update) => update({}))
+    mocks.updateCredentials.mockImplementation((update) =>
+      update({ AWS_SHARED_CREDENTIALS_FILE: 'staged-credentials' }),
+    )
   })
 
   test.each([
@@ -90,7 +97,10 @@ describe('mfa', () => {
         '--profile',
         'example-mfa',
       ],
-      { allowStderr: true, env: {} },
+      {
+        allowStderr: true,
+        env: { AWS_SHARED_CREDENTIALS_FILE: 'staged-credentials' },
+      },
     )
   })
 
@@ -118,38 +128,14 @@ describe('mfa', () => {
     // 実行
     await mfa(mfaOptions)
     // 検証
-    expect(mocks.exec).toHaveBeenCalledWith(
-      [
-        'configure',
-        'set',
-        'aws_access_key_id',
-        'example-access-key',
-        '--profile',
-        'example-mfa',
-      ],
-      { allowStderr: true, env: {} },
-    )
-    expect(mocks.exec).toHaveBeenCalledWith(
-      [
-        'configure',
-        'set',
-        'aws_secret_access_key',
-        'example-secret-key',
-        '--profile',
-        'example-mfa',
-      ],
-      { allowStderr: true, env: {} },
-    )
-    expect(mocks.exec).toHaveBeenCalledWith(
-      [
-        'configure',
-        'set',
-        'aws_session_token',
-        'example-session-token',
-        '--profile',
-        'example-mfa',
-      ],
-      { allowStderr: true, env: {} },
+    expect(mocks.writeProfileCredentials).toHaveBeenCalledExactlyOnceWith(
+      'staged-credentials',
+      'example-mfa',
+      {
+        aws_access_key_id: credentials.AccessKeyId,
+        aws_secret_access_key: credentials.SecretAccessKey,
+        aws_session_token: credentials.SessionToken,
+      },
     )
   })
 
