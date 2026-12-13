@@ -121,7 +121,8 @@ const runCli = async (
       savedCredentials: readFileSync(credentialsFile, 'utf8'),
     }
   } finally {
-    rmSync(directory, { recursive: true, force: true })
+    // Windows では子プロセスの終了直後に一時ディレクトリの削除が失敗することがある
+    rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
   }
 }
 
