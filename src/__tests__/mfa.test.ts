@@ -151,6 +151,58 @@ describe('mfa', () => {
     )
   })
 
+  test.each([
+    { label: '一覧が空の場合', profiles: '' },
+    { label: 'MFA 用プロファイルしかない場合', profiles: 'example-mfa\n' },
+  ])('$label、設定の案内が表示されるエラーになる', async ({ profiles }) => {
+    // 準備
+    mocks.exec.mockResolvedValueOnce(profiles)
+    // 実行・検証
+    await expect(
+      mfa({
+        ...mfaOptions,
+        profile: '',
+        region: '',
+        serialNumber: '',
+        code: '',
+      }),
+    ).rejects.toThrow('No eligible AWS profiles found. Run aws configure')
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.exec).toHaveBeenCalledExactlyOnceWith([
+      'configure',
+      'list-profiles',
+    ])
+    expect(mocks.checkProfileFilesReadable).not.toHaveBeenCalled()
+    expect(mocks.updateCredentials).not.toHaveBeenCalled()
+  })
+
+  test('プロファイルの選択をキャンセルすると、認証処理に進む前に終了する', async () => {
+    // 準備
+    mocks.exec.mockResolvedValueOnce('example\n')
+    mocks.prompt.mockResolvedValueOnce(undefined)
+    // 実行・検証
+    await expect(
+      mfa({
+        ...mfaOptions,
+        profile: '',
+        region: '',
+        serialNumber: '',
+        code: '',
+      }),
+    ).rejects.toThrow('Profile selection cancelled.')
+    expect(mocks.prompt).toHaveBeenCalledExactlyOnceWith('Select a profile', {
+      type: 'select',
+      options: ['example'],
+      cancel: 'undefined',
+    })
+    expect(mocks.exec).toHaveBeenCalledExactlyOnceWith([
+      'configure',
+      'list-profiles',
+    ])
+    expect(mocks.checkProfileFilesReadable).not.toHaveBeenCalled()
+    expect(mocks.updateCredentials).not.toHaveBeenCalled()
+  })
+
   test('一時認証情報にセッショントークンがない場合、設定が保存されずエラーになる', async () => {
     // 準備
     mocks.exec
