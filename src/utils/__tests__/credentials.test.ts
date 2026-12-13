@@ -5,6 +5,7 @@ import {
   appendFile,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   stat,
@@ -68,7 +69,7 @@ describe('updateCredentials', () => {
 
   afterEach(async () => {
     vi.unstubAllEnvs()
-    await rm(directory, { recursive: true, force: true })
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
   })
 
   test('置き換えに失敗すると、元のファイルが保持されて再試行できる', async () => {
@@ -294,4 +295,162 @@ region = us-east-1
       }
     }
   }, 10000)
+
+  test.each([
+    {
+      expected:
+        '復旧記録の作成中は、元のファイルが保持されて作業用ファイルが片付く',
+      publishing: true,
+    },
+    { expected: '設定の反映直後は、元の設定と認証情報が保持される' },
+    {
+      expected: '両ファイルの反映直後は、反映済みの設定と認証情報が保持される',
+      committed: true,
+    },
+    {
+      expected: '設定ファイルがもともと存在しなければ、復旧時に削除される',
+      missing: true,
+    },
+    {
+      expected:
+        '強制終了後に外部で設定が変更されると、現在のファイルと復旧記録が保持される',
+      external: true,
+    },
+    {
+      expected: '認証情報側だけを指定しても、元の組み合わせで復旧される',
+      shared: 'credentials',
+    },
+    {
+      expected: '設定側だけを指定しても、元の組み合わせで復旧される',
+      shared: 'config',
+    },
+  ])(
+    '$expected',
+    async ({ publishing, committed, missing, external, shared }) => {
+      // 準備
+      const config = join(directory, 'config')
+      const before = '[profile existing]\noutput = text\n'
+      const after = '[profile existing]\noutput = json\n'
+      const externalConfig = '[profile other]\nregion = us-east-1\n'
+      const updated =
+        original + '[example-mfa]\naws_access_key_id = example-new-key\n'
+      if (!missing) await writeFile(config, before, { mode: 0o640 })
+      const mode = missing ? undefined : (await stat(config)).mode
+      const module = new URL('../credentials.ts', import.meta.url).href
+      const env = {
+        AWS_CONFIG_FILE: config,
+        AWS_SHARED_CREDENTIALS_FILE: credentialsFile,
+        SystemRoot: process.env.SystemRoot,
+      }
+      const stopAt = publishing
+        ? `${config}.aws-mfa.recovery`
+        : committed
+          ? credentialsFile
+          : config
+      const writer = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `
+      import fs from 'node:fs/promises'
+      import { syncBuiltinESMExports } from 'node:module'
+      const rename = fs.rename
+      fs.rename = async (from, to) => {
+        await rename(from, to)
+        if (to === process.argv[1]) {
+          process.send('renamed')
+          await new Promise((resolve) => process.once('message', resolve))
+        }
+      }
+      syncBuiltinESMExports()
+      const { updateCredentials } = await import(${JSON.stringify(module)})
+      await updateCredentials(async (env) => {
+        await fs.writeFile(env.AWS_CONFIG_FILE, ${JSON.stringify(after)})
+        await fs.writeFile(env.AWS_SHARED_CREDENTIALS_FILE, ${JSON.stringify(updated)})
+      })
+    `,
+          stopAt,
+        ],
+        {
+          env,
+          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        },
+      )
+      try {
+        expect(await receiveMessage(writer)).toBe('renamed')
+        expect(await readFile(config, 'utf8')).toBe(publishing ? before : after)
+        expect(await readFile(credentialsFile, 'utf8')).toBe(
+          committed ? updated : original,
+        )
+      } finally {
+        if (writer.exitCode === null && writer.signalCode === null) {
+          const exited = once(writer, 'exit')
+          expect(writer.kill('SIGKILL')).toBe(true)
+          await exited
+        }
+      }
+      if (external) await writeFile(config, externalConfig)
+      const other = join(directory, 'other')
+
+      // 実行
+      const next = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `
+      import { recoverProfileFiles } from ${JSON.stringify(module)}
+      try {
+        await recoverProfileFiles()
+        await recoverProfileFiles()
+        process.send('recovered')
+      } catch (error) {
+        process.send(error.message)
+        process.exitCode = 1
+      }
+    `,
+        ],
+        {
+          env: {
+            ...env,
+            AWS_CONFIG_FILE: shared === 'credentials' ? other : config,
+            AWS_SHARED_CREDENTIALS_FILE:
+              shared === 'config' ? other : credentialsFile,
+          },
+          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+          timeout: 5000,
+        },
+      )
+      const exit = once(next, 'exit')
+      const message = await receiveMessage(next)
+
+      // 検証
+      expect(await exit, String(message)).toEqual([external ? 1 : 0, null])
+      expect(message).toBe(
+        external
+          ? 'The AWS config file changed before it could be restored. The recovery journal was retained.'
+          : 'recovered',
+      )
+      expect(await readFile(credentialsFile, 'utf8')).toBe(
+        committed ? updated : original,
+      )
+      if (missing) {
+        await expect(stat(config)).rejects.toHaveProperty('code', 'ENOENT')
+      } else {
+        expect(await readFile(config, 'utf8')).toBe(
+          external ? externalConfig : committed ? after : before,
+        )
+        expect((await stat(config)).mode).toBe(mode)
+      }
+      const files = await readdir(directory)
+      const recoveryFiles = files.filter(
+        (file) =>
+          file.endsWith('.aws-mfa.recovery') || file.startsWith('.aws-mfa-'),
+      )
+      expect(recoveryFiles).toHaveLength(external ? 4 : 0)
+      await expect(stat(other)).rejects.toHaveProperty('code', 'ENOENT')
+    },
+    10000,
+  )
 })

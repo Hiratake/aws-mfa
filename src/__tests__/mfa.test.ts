@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   >(),
   /** プロファイルファイルの読み取り可否をモックする */
   checkProfileFilesReadable: vi.fn<() => Promise<void>>(),
+  /** 前回の保存を復旧する処理をモックする */
+  recoverProfileFiles: vi.fn<() => Promise<void>>(),
   /** 作業用ファイルへの認証情報の書き込みをモックする */
   writeProfileCredentials: vi.fn(),
   /** 作業用の認証情報ファイルを使う更新処理をモックする */
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../utils/aws-cli', () => ({ exec: mocks.exec }))
 vi.mock('../utils/credentials', () => ({
   checkProfileFilesReadable: mocks.checkProfileFilesReadable,
+  recoverProfileFiles: mocks.recoverProfileFiles,
   updateCredentials: mocks.updateCredentials,
 }))
 vi.mock('../utils/credentials-file', () => ({
@@ -52,6 +55,18 @@ describe('mfa', () => {
     mocks.updateCredentials.mockImplementation((update) =>
       update({ AWS_SHARED_CREDENTIALS_FILE: 'staged-credentials' }),
     )
+  })
+
+  test('復旧できない場合、AWS CLI と入力を呼ばずに終了する', async () => {
+    // 準備
+    const failure = new Error('Failed to recover AWS profile files.')
+    mocks.recoverProfileFiles.mockRejectedValueOnce(failure)
+
+    // 実行・検証
+    await expect(mfa(mfaOptions)).rejects.toBe(failure)
+    expect(mocks.exec).not.toHaveBeenCalled()
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.updateCredentials).not.toHaveBeenCalled()
   })
 
   test.each([

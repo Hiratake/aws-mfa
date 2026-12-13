@@ -3,6 +3,7 @@ import { consola } from 'consola'
 import { exec } from './utils/aws-cli'
 import {
   checkProfileFilesReadable,
+  recoverProfileFiles,
   updateCredentials,
 } from './utils/credentials'
 import { writeProfileCredentials } from './utils/credentials-file'
@@ -11,6 +12,7 @@ import { writeProfileCredentials } from './utils/credentials-file'
 export class ProfileSelectionError extends Error {}
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
+  await recoverProfileFiles()
   /** 設定済みプロファイルリスト */
   const profiles = await getProfiles()
   /** 使用するプロファイル名 */
