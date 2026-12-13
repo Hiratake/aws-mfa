@@ -74,9 +74,10 @@ jobs:
     name: Test
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [26]
+        node: [24, 26]
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -91,6 +92,9 @@ jobs:
           cache: true
       - name: Run unit and E2E tests
         run: pnpm test
+      - name: Test npm tarball
+        if: runner.os == 'Linux'
+        run: node .github/scripts/test-package.mjs
 
   # Build
   build:
