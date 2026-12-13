@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { exit } from 'node:process'
 import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { description, name, version } from '../package.json'
-import { mfa } from './mfa'
+import { mfa, ProfileSelectionError } from './mfa'
 
 const main = defineCommand({
   meta: {
@@ -46,22 +45,24 @@ const main = defineCommand({
       consola.start('Starting multi-factor authentication...')
     }
 
-    const { expiration, profile } = await mfa({
+    const result = await mfa({
       profile: args.profile,
       region: args.region,
       serialNumber: args.serialNumber,
       code: args.code,
       quiet: args.quiet,
-    }).catch((err: unknown) => {
+    }).catch((error: unknown) => {
       if (!args.quiet) {
-        throw err
-      } else {
-        exit(1)
+        if (!(error instanceof ProfileSelectionError)) throw error
+        consola.error(error.message)
       }
+      process.exitCode = 1
     })
 
-    if (!args.quiet) {
-      consola.box(`Profile: ${profile}\nExpiration: ${expiration}`)
+    if (result && !args.quiet) {
+      consola.box(
+        `Profile: ${result.profile}\nExpiration: ${result.expiration}`,
+      )
       consola.success('Authentication successful.')
     }
   },

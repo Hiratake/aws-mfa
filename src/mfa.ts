@@ -7,6 +7,9 @@ import {
 } from './utils/credentials'
 import { writeProfileCredentials } from './utils/credentials-file'
 
+/** プロファイル選択に伴う想定内の終了を表す */
+export class ProfileSelectionError extends Error {}
+
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** 設定済みプロファイルリスト */
   const profiles = await getProfiles()
@@ -25,11 +28,20 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
       throw new Error('Specified profile not found.')
     }
   } else {
+    if (!profiles.length) {
+      throw new ProfileSelectionError(
+        'No eligible AWS profiles found. Run aws configure to set up a source profile.',
+      )
+    }
     // プロファイルを選択
     const input = await consola.prompt('Select a profile', {
       type: 'select',
       options: profiles,
+      cancel: 'undefined',
     })
+    if (input === undefined) {
+      throw new ProfileSelectionError('Profile selection cancelled.')
+    }
     profile = input
   }
 

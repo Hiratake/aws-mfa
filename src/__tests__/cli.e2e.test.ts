@@ -35,11 +35,15 @@ const runCli = async (
   {
     failure,
     quiet = false,
+    profile = mfaOptions.profile,
+    availableProfiles = mfaOptions.profile,
     region = mfaOptions.region,
     initialCredentials = originalCredentials,
   }: {
     failure?: 'sts' | 'save'
     quiet?: boolean
+    profile?: string
+    availableProfiles?: string
     region?: string
     initialCredentials?: string
   } = {},
@@ -70,8 +74,7 @@ const runCli = async (
       [
         entry,
         ...(quiet ? ['--quiet'] : []),
-        '--profile',
-        mfaOptions.profile,
+        ...(profile ? ['--profile', profile] : []),
         ...(region ? ['--region', region] : []),
         '--serialNumber',
         mfaOptions.serialNumber,
@@ -87,7 +90,7 @@ const runCli = async (
           SystemRoot: process.env.SystemRoot,
           AWS_CONFIG_FILE: join(directory, 'config'),
           AWS_SHARED_CREDENTIALS_FILE: credentialsFile,
-          AWS_MFA_TEST_PROFILE: mfaOptions.profile,
+          AWS_MFA_TEST_PROFILE: availableProfiles,
           AWS_MFA_TEST_CREDENTIALS: JSON.stringify(credentials),
           AWS_MFA_TEST_FAILURE: failure,
         },
@@ -167,6 +170,20 @@ describe('aws-mfa', () => {
     // 検証
     expect(result.stsCalled, result.stderr).toBe(true)
     expect(result.status).toBe(1)
+  })
+
+  test('選択候補がない場合は、AWS プロファイルの設定が案内される', async () => {
+    // 準備
+    const entry = join(buildDirectory, 'cli.mjs')
+    // 実行
+    const result = await runCli(entry, { profile: '', availableProfiles: '' })
+    // 検証
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      'No eligible AWS profiles found. Run aws configure',
+    )
+    expect(result.stdout).not.toContain('Select a profile')
+    expect(result.stsCalled).toBe(false)
   })
 
   test.each([
