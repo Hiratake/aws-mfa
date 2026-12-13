@@ -51,7 +51,6 @@ const main = defineCommand({
       region: args.region,
       serialNumber: args.serialNumber,
       code: args.code,
-      quiet: args.quiet,
     }).catch((err: unknown) => {
       if (!args.quiet) {
         throw err

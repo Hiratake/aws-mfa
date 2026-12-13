@@ -7,8 +7,14 @@ export type MFAOptions = {
   serialNumber: string
   /** MFAコード */
   code: string
-  /** メッセージを出力しない */
+  /** @deprecated 互換性のため受け付けます。CLI の出力制御には `--quiet` を使用してください。 */
   quiet: boolean
+}
+
+/** mfa() に渡す入力。省略した項目は元のプロファイルまたは対話入力から取得します。 */
+export type MFAInput = Partial<Omit<MFAOptions, 'quiet'>> & {
+  /** @deprecated 互換性のため受け付けます。CLI の出力制御には `--quiet` を使用してください。 */
+  quiet?: boolean
 }
 
 export type MFAReturn = {
