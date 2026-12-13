@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import type { ProfileJournal } from './profile-journal.ts'
 import { constants } from 'node:fs'
 import {
   access,
@@ -11,25 +12,37 @@ import {
   rename,
   rm,
   stat,
-  unlink,
   writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
+import {
+  fingerprint,
+  finishJournal,
+  hasJournalReference,
+  ProfileRestoreError,
+  publishJournal,
+  readJournalReference,
+  readProfileFile,
+  recoverJournal,
+} from './profile-journal.ts'
 
 /** ファイルシステムのエラーコードを確認する */
 const hasCode = (error: unknown, code: string) =>
   error instanceof Error && 'code' in error && error.code === code
 
 /** AWS CLI と同様にホームからのパスを展開し、既存のシンボリックリンクをたどる */
-const resolveFile = async (path: string) => {
+const resolveFile = async (path: string): Promise<string> => {
   const file = resolve(path.replace(/^~(?=$|[/\\])/, () => homedir()))
   try {
     await lstat(file)
   } catch (error) {
     if (!hasCode(error, 'ENOENT')) throw error
-    return file
+    const parent = dirname(file)
+    return parent === file
+      ? file
+      : join(await resolveFile(parent), basename(file))
   }
   return realpath(file)
 }
@@ -56,20 +69,8 @@ export const checkProfileFilesReadable = async () => {
   }
 }
 
-/** ファイルが未作成なら空の更新元として扱う */
-const readCredentials = async (file: string) => {
-  try {
-    return await readFile(file)
-  } catch (error) {
-    if (!hasCode(error, 'ENOENT')) throw error
-  }
-}
-
 /** 保存ロックの競合を他の保存エラーから区別する */
 class ProfileLockError extends Error {}
-
-/** 設定を復元できなかった場合は通常の保存エラーと区別する */
-class ProfileRestoreError extends Error {}
 
 /** 専用ファイル上の SQLite 排他トランザクションで OS のロックを取得する */
 const acquireLock = async (lock: DatabaseSync) => {
@@ -120,60 +121,164 @@ const withProfileLock = async (file: string, update: () => Promise<void>) => {
   }
 }
 
+/** ファイルの組み合わせを変更して起動しても、元の組み合わせで復旧する */
+const withRecoveredProfiles = async (
+  files: string[],
+  update?: () => Promise<void>,
+) => {
+  const required = new Set(files)
+  for (;;) {
+    const locked = [...required].sort()
+    const visit = async ([file, ...rest]: string[]): Promise<void> => {
+      if (file !== undefined) {
+        await withProfileLock(file, () => visit(rest))
+        return
+      }
+      const journals = new Map<string, ProfileJournal>()
+      for (const path of locked) {
+        const journal = await readJournalReference(path)
+        if (!journal) continue
+        required.add(journal.config.file)
+        required.add(journal.credentials.file)
+        journals.set(journal.config.directory, journal)
+      }
+      // 追加のパスが見つかった場合は、一度解放してから同じパス順で取り直す
+      if (required.size !== locked.length) return
+      for (const journal of journals.values()) await recoverJournal(journal)
+      await update?.()
+    }
+    await visit(locked)
+    if (required.size === locked.length) return
+  }
+}
+
+/** AWS CLI に設定を読ませる前に、前回の保存を復旧する */
+export const recoverProfileFiles = async () => {
+  try {
+    const files = await Promise.all(
+      Object.values(profilePaths()).map(resolveFile),
+    )
+    if ((await Promise.all(files.map(hasJournalReference))).some(Boolean))
+      await withRecoveredProfiles(files)
+  } catch (error) {
+    if (
+      error instanceof ProfileLockError ||
+      error instanceof ProfileRestoreError
+    )
+      throw error
+    throw new ProfileRestoreError('Failed to recover AWS profile files.', {
+      cause: error,
+    })
+  }
+}
+
+type StagedFile = {
+  file: string
+  directory: string
+  path: string
+  retainForRecovery: boolean
+  prepare: () => Promise<{
+    original: Buffer | undefined
+    before: string | null
+    after: string | null
+    mode: number | null
+  }>
+}
+
 /** 置き換え先と同じファイルシステムに、実行ごとの作業用コピーを作成する */
 const withStagedFile = async (
   file: string,
-  update: (staged: {
-    path: string
-    checkUnchanged: () => Promise<void>
-    commit: (options?: {
-      restoreOnFailure: boolean
-    }) => Promise<(() => Promise<boolean>) | undefined>
-  }) => Promise<void>,
+  update: (staged: StagedFile) => Promise<void>,
   preserveMode = false,
 ) => {
   const directory = await mkdtemp(join(dirname(file), '.aws-mfa-'))
+  let staged: StagedFile | undefined
   try {
-    const original = await readCredentials(file)
+    const original = await readProfileFile(file)
     if (original) await access(file, constants.W_OK)
     const path = join(directory, 'profile')
     await writeFile(path, original ?? '', { mode: 0o600, flag: 'wx' })
-    await update({
+    staged = {
+      file,
+      directory,
       path,
-      checkUnchanged: async () => {
-        const current = await readCredentials(file)
+      retainForRecovery: false,
+      prepare: async () => {
+        const contents = await readFile(path)
+        const current = await readProfileFile(file)
         if (original ? !current?.equals(original) : current !== undefined) {
           throw new Error('AWS profile file was modified.')
         }
-      },
-      commit: async ({ restoreOnFailure } = { restoreOnFailure: false }) => {
-        const contents = await readFile(path)
-        if (original ? contents.equals(original) : contents.length === 0) return
         const mode =
-          preserveMode && original ? (await stat(file)).mode & 0o777 : undefined
-        if (mode !== undefined) await chmod(path, mode)
-
-        // 復元用コピーの準備が完了してから設定を置き換える
-        const backup = join(directory, 'original')
-        if (restoreOnFailure && original) {
-          await writeFile(backup, original, { mode: 0o600, flag: 'wx' })
-          if (mode !== undefined) await chmod(backup, mode)
-        }
-        await rename(path, file)
-        if (!restoreOnFailure) return
-
-        return async () => {
-          const current = await readCredentials(file)
-          if (!current?.equals(contents)) return false
-          if (original) await rename(backup, file)
-          else await unlink(file)
-          return true
+          preserveMode && original ? (await stat(file)).mode & 0o777 : null
+        if (mode !== null) await chmod(path, mode)
+        return {
+          original,
+          before: fingerprint(original),
+          after: fingerprint(
+            original || contents.length ? contents : undefined,
+          ),
+          mode,
         }
       },
-    })
+    }
+    await update(staged)
   } finally {
-    await rm(directory, { recursive: true, force: true }).catch(() => {})
+    if (!staged?.retainForRecovery)
+      await rm(directory, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+/** 両方を更新する場合だけジャーナルを使い、設定から順に反映する */
+const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
+  const configChange = await config.prepare()
+  const credentialsChange =
+    config === credentials ? configChange : await credentials.prepare()
+  if (config === credentials || configChange.before === configChange.after) {
+    if (credentialsChange.before !== credentialsChange.after)
+      await rename(credentials.path, credentials.file)
+    return
+  }
+  if (credentialsChange.before === credentialsChange.after) {
+    await rename(config.path, config.file)
+    return
+  }
+
+  if (configChange.original)
+    await writeFile(join(config.directory, 'original'), configChange.original, {
+      mode: 0o600,
+      flag: 'wx',
+    })
+  const journal = {
+    config: { file: config.file, directory: config.directory },
+    credentials: { file: credentials.file, directory: credentials.directory },
+  }
+  config.retainForRecovery = true
+  credentials.retainForRecovery = true
+  try {
+    await publishJournal(journal, {
+      config: { before: configChange.before, after: configChange.after },
+      credentials: {
+        before: credentialsChange.before,
+        after: credentialsChange.after,
+      },
+      configMode: configChange.mode,
+    })
+    await rename(config.path, config.file)
+    await rename(credentials.path, credentials.file)
+  } catch (error) {
+    try {
+      await recoverJournal(journal)
+    } catch (restoreError) {
+      if (restoreError instanceof ProfileRestoreError) throw restoreError
+      throw new ProfileRestoreError(
+        'Failed to save temporary credentials and restore the AWS config file.',
+        { cause: new AggregateError([error, restoreError]) },
+      )
+    }
+    throw error
+  }
+  await finishJournal(journal)
 }
 
 /** AWS CLI に作業用のコピーを渡し、全書き込みが成功した場合に置き換える */
@@ -184,51 +289,19 @@ export const updateCredentials = async (
     const paths = profilePaths()
     const file = await resolveFile(paths.credentials)
     const config = await resolveFile(paths.config)
-    // 同じ設定ファイルを使う場合も、パス順でロックして待ち合わせを避ける
-    const [first, second] = [...new Set([file, config])].sort()
-    const save = () =>
+    await withRecoveredProfiles([file, config], () =>
       withStagedFile(file, async (credentials) => {
-        const saveFiles = async (settings: typeof credentials) => {
+        const saveFiles = async (settings: StagedFile) => {
           await update({
             ...process.env,
             AWS_SHARED_CREDENTIALS_FILE: credentials.path,
             AWS_CONFIG_FILE: settings.path,
           })
-          await credentials.checkUnchanged()
-          if (settings === credentials) {
-            await credentials.commit()
-            return
-          }
-          await settings.checkUnchanged()
-          const restoreSettings = await settings.commit({
-            restoreOnFailure: true,
-          })
-          try {
-            await credentials.commit()
-          } catch (error) {
-            const restored = await restoreSettings?.().catch(
-              (restoreError: unknown) => {
-                throw new ProfileRestoreError(
-                  'Failed to save temporary credentials and restore the AWS config file.',
-                  { cause: new AggregateError([error, restoreError]) },
-                )
-              },
-            )
-            if (restored === false) {
-              throw new ProfileRestoreError(
-                'Failed to save temporary credentials. The AWS config file changed before it could be restored.',
-                { cause: error },
-              )
-            }
-            throw error
-          }
+          await commitProfiles(settings, credentials)
         }
-        if (second) await withStagedFile(config, saveFiles, true)
+        if (file !== config) await withStagedFile(config, saveFiles, true)
         else await saveFiles(credentials)
-      })
-    await withProfileLock(
-      first,
-      second ? () => withProfileLock(second, save) : save,
+      }),
     )
   } catch (error) {
     if (
