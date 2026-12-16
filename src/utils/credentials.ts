@@ -281,6 +281,23 @@ const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
   await finishJournal(journal)
 }
 
+/** 設定ファイルの作業用コピーに対する書き込みを一度の置き換えで反映する */
+export const updateProfileConfig = async (
+  update: (env: NodeJS.ProcessEnv) => Promise<void>,
+) => {
+  const config = await resolveFile(profilePaths().config)
+  await withRecoveredProfiles([config], () =>
+    withStagedFile(
+      config,
+      async (settings) => {
+        await update({ ...process.env, AWS_CONFIG_FILE: settings.path })
+        await commitProfiles(settings, settings)
+      },
+      true,
+    ),
+  )
+}
+
 /** AWS CLI に作業用のコピーを渡し、全書き込みが成功した場合に置き換える */
 export const updateCredentials = async (
   update: (env: NodeJS.ProcessEnv) => Promise<void>,
