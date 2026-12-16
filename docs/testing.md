@@ -30,3 +30,15 @@ node .github/scripts/test-package.mjs
 ```
 
 [検証スクリプト](../.github/scripts/test-package.mjs) は `npm pack` で作った tarball を空の一時プロジェクトにインストールし、`aws-mfa --help`、公開パッケージからの `mfa()` のインポート、代替 AWS CLI を使った一時認証情報の保存を確認します。
+
+## AWS CLI v2 の互換性テスト
+
+Linux の CI では、ランナーに付属する AWS CLI v2 で `configure get`・`set` と STS のファイル引数を検証します。手元で実行する場合は、AWS CLI v2 を `PATH` から実行できる状態で、次のコマンドを使います。 [互換性テスト](../.github/scripts/test-aws-cli.mjs)
+
+```sh
+node .github/scripts/test-aws-cli.mjs
+```
+
+設定と認証情報ファイルは一時ディレクトリに隔離します。STS は `--generate-cli-skeleton output` でファイル引数を検証し、AWS へ API リクエストを送りません。
+
+AWS CLI が生成する応答例には、実際の応答モデルの最小長を満たさないアクセスキー ID が含まれます。有効なコードを確認するテストでは、テスト専用のモデルで応答のこの項目だけを調整し、リクエストの検証には AWS CLI に付属のモデルを使います。

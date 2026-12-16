@@ -96,6 +96,28 @@ jobs:
         if: runner.os == 'Linux'
         run: node .github/scripts/test-package.mjs
 
+  # AWS CLI compatibility
+  aws-cli-compatibility:
+    name: AWS CLI Compatibility
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        node: [26]
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Setup pnpm
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          runtime: node@${{ matrix.node }}
+          install: false
+      - name: Test preinstalled AWS CLI v2
+        run: node .github/scripts/test-aws-cli.mjs
+
   # Build
   build:
     name: Build
