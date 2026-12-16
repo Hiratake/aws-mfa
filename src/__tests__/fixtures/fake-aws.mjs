@@ -23,13 +23,33 @@ if (
   process.exit(43)
 }
 
+/**
+ * テスト用の設定ファイルから、対象セクションとキーの位置を探す
+ * @param {string[]} lines 設定ファイルの行
+ * @param {string} profile 対象のプロファイル名
+ * @param {string} key 対象の設定名
+ */
+const findSetting = (lines, profile, key) => {
+  const section = profile === 'default' ? '[default]' : `[profile ${profile}]`
+  const start = lines.findIndex((line) => line.trim() === section)
+  if (start === -1) return { section, start, end: lines.length, index: -1 }
+  const next = lines.findIndex(
+    (line, index) => index > start && line.trimStart().startsWith('['),
+  )
+  const end = next === -1 ? lines.length : next
+  const index = lines.findIndex(
+    (line, index) =>
+      index > start &&
+      index < end &&
+      line.includes('=') &&
+      line.split('=', 1)[0].trim() === key,
+  )
+  return { section, start, end, index }
+}
+
 switch (`${command} ${subcommand}`) {
   case 'configure list-profiles':
     console.log(process.env.AWS_MFA_TEST_PROFILE)
-    break
-  case 'configure get':
-    if (args[0] !== 'region') throw new Error('Unexpected AWS setting.')
-    console.log('ap-northeast-3')
     break
   case 'sts get-session-token': {
     const tokenArgument = args[args.indexOf('--token-code') + 1]
@@ -60,15 +80,44 @@ switch (`${command} ${subcommand}`) {
     console.log(process.env.AWS_MFA_TEST_CREDENTIALS)
     break
   }
+  case 'configure get':
   case 'configure set': {
-    writeFileSync('settings-written', '')
     const [key] = args
+    const profileFlag = args.indexOf('--profile')
+    const profile = profileFlag === -1 ? undefined : args[profileFlag + 1]
+    const file = process.env.AWS_CONFIG_FILE
+    if (!file || !profile || (key !== 'region' && key !== 'output'))
+      throw new Error('Unexpected AWS setting.')
+
+    const config = readFileSync(file, 'utf8')
+    const lines = config.split(/(?<=\n)/).filter(Boolean)
+    const { section, start, end, index } = findSetting(lines, profile, key)
+    if (subcommand === 'get') {
+      if (index === -1) process.exitCode = 1
+      else console.log(lines[index].slice(lines[index].indexOf('=') + 1).trim())
+      break
+    }
+
+    writeFileSync('settings-written', '')
     if (process.env.AWS_MFA_TEST_FAILURE === 'save' && key === 'output') {
+      writeFileSync('config-before-output-failure', config)
       console.error(process.env.AWS_MFA_TEST_CREDENTIALS)
       process.exitCode = 42
-    } else if (key !== 'region' && key !== 'output') {
-      throw new Error('Unexpected AWS setting.')
+      break
     }
+
+    const newline = config.includes('\r\n') ? '\r\n' : '\n'
+    const setting = `${key} = ${args[1]}${newline}`
+    if (index !== -1) lines[index] = setting
+    else if (start === -1) {
+      if (config && !config.endsWith('\n')) lines.push(newline)
+      if (config) lines.push(newline)
+      lines.push(section + newline, setting)
+    } else {
+      if (!lines[end - 1].endsWith('\n')) lines[end - 1] += newline
+      lines.splice(end, 0, setting)
+    }
+    writeFileSync(file, lines.join(''))
     break
   }
   default:
