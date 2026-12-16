@@ -3,6 +3,7 @@ import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { description, name, version } from '../package.json'
 import { mfa, ProfileSelectionError } from './mfa'
+import { DestinationProfileConflictError } from './utils/credentials'
 
 const main = defineCommand({
   meta: {
@@ -53,7 +54,11 @@ const main = defineCommand({
       quiet: args.quiet,
     }).catch((error: unknown) => {
       if (!args.quiet) {
-        if (!(error instanceof ProfileSelectionError)) throw error
+        if (!(
+          error instanceof ProfileSelectionError ||
+          error instanceof DestinationProfileConflictError
+        ))
+          throw error
         consola.error(error.message)
       }
       process.exitCode = 1

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { exec } from './utils/aws-cli'
 import {
   checkProfileFilesReadable,
+  DestinationProfileConflictError,
   recoverProfileFiles,
   updateCredentials,
   updateProfileConfig,
@@ -18,7 +19,9 @@ export class ProfileSelectionError extends Error {}
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   await recoverProfileFiles()
   /** 設定済みプロファイルリスト */
-  const profiles = await getProfiles()
+  const profiles = (await getProfiles()).filter(
+    (profile) => !profile.endsWith('-mfa'),
+  )
   /** 使用するプロファイル名 */
   let profile = options.profile
   /** 明示されたリージョン */
@@ -95,6 +98,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   const token = await getToken(profile, serialNumber, code, requestedRegion)
 
   await updateCredentials(async (env) => {
+    await checkDestinationProfile(mfaProfile, env)
     const file = env.AWS_SHARED_CREDENTIALS_FILE
     if (!file) throw new Error('Missing staged credentials file.')
     await writeProfileCredentials(file, mfaProfile, {
@@ -116,16 +120,39 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   return { profile: mfaProfile, expiration: token.Expiration }
 }
 
-/**
- * プロファイルの一覧を取得する
- * @returns ~/.aws/credentials に設定されているプロファイルの配列
- */
-const getProfiles = async () => {
-  const stdout = await exec(['configure', 'list-profiles'])
-  return stdout
-    .split(/\r?\n/)
-    .filter((profile) => profile)
-    .filter((profile) => !/-mfa$/.test(profile))
+/** AWS CLI が参照する設定と認証情報からプロファイル名を取得する */
+const getProfiles = async (env?: NodeJS.ProcessEnv) => {
+  const stdout = env
+    ? await exec(['configure', 'list-profiles'], { env })
+    : await exec(['configure', 'list-profiles'])
+  return stdout.split(/\r?\n/).filter(Boolean)
+}
+
+/** 共有認証情報より先に使われる認証方式が保存先に設定されていないか確認する */
+const checkDestinationProfile = async (
+  profile: string,
+  env: NodeJS.ProcessEnv,
+) => {
+  if (!(await getProfiles(env)).includes(profile)) return
+
+  const keys = [
+    'role_arn',
+    'web_identity_token_file',
+    'sso_account_id',
+    'sso_role_name',
+  ] as const
+  for (const key of keys) {
+    const output = await exec(
+      ['configure', 'get', key, '--profile', profile, '--output', 'text'],
+      { env },
+    )
+    // 未登録は出力なし。空欄で登録されている場合は AWS CLI が改行を返す
+    if (output !== '') {
+      throw new DestinationProfileConflictError(
+        `Cannot save temporary credentials to profile "${profile}": ${key} is configured. Choose a source profile with a different destination.`,
+      )
+    }
+  }
 }
 
 /**

@@ -39,6 +39,7 @@ const otherConfig = `[profile other]
 # 維持される設定
 region = us-east-1
 output = yaml
+role_arn = arn:aws:iam::123456789012:role/other-profile
 `
 
 /** 更新対象にも保持すべき別の設定がある場合の設定ファイル */
@@ -57,14 +58,14 @@ const runCli = async (
     failure,
     quiet = false,
     profile = mfaOptions.profile,
-    availableProfiles = mfaOptions.profile,
+    availableProfiles,
     region = mfaOptions.region,
     code = mfaOptions.code,
     serialNumber = mfaOptions.serialNumber,
     initialCredentials = originalCredentials,
     initialConfig = originalConfig,
   }: {
-    failure?: 'sts' | 'save'
+    failure?: 'sts' | 'save' | 'destination-read'
     quiet?: boolean
     profile?: string
     availableProfiles?: string
@@ -298,7 +299,10 @@ output = json
     const entry = join(buildDirectory, 'cli.mjs')
     const initialCredentials = '[example]\naws_access_key_id = source-key'
     // 実行
-    const result = await runCli(entry, { initialCredentials })
+    const result = await runCli(entry, {
+      initialCredentials,
+      initialConfig: `${sourceConfig}\n${otherConfig}`,
+    })
     // 検証
     expect(result.status, result.stderr).toBe(0)
     expect(result.savedCredentials).toBe(`${initialCredentials}
@@ -323,6 +327,55 @@ aws_session_token = ${credentials.SessionToken}
         `region = ${mfaOptions.region}`,
       ),
     )
+    expect(result.savedConfig).toBe(originalConfig)
+    expect(result.savedCredentials).toBe(originalCredentials)
+  })
+
+  test.each([
+    {
+      setting: 'role_arn',
+      value: 'arn:aws:iam::123456789012:role/example-role',
+    },
+    { setting: 'role_arn', value: '' },
+    { setting: 'web_identity_token_file', value: '/example/token' },
+    { setting: 'sso_account_id', value: '123456789012' },
+    { setting: 'sso_role_name', value: 'example-sso-role' },
+  ])(
+    '保存先に $setting があると、両ファイルが保持される',
+    async ({ setting, value }) => {
+      // 準備
+      const initialConfig = originalConfig.replace(
+        'cli_pager =',
+        `cli_pager =\n${setting} = ${value}`,
+      )
+      // 実行
+      const result = await runCli(join(buildDirectory, 'cli.mjs'), {
+        initialConfig,
+      })
+      // 検証
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(
+        `profile "example-mfa": ${setting} is configured`,
+      )
+      if (value) expect(result.stdout + result.stderr).not.toContain(value)
+      expect(result.settingsWritten).toBe(false)
+      expect(result.savedConfig).toBe(initialConfig)
+      expect(result.savedCredentials).toBe(originalCredentials)
+    },
+  )
+
+  test('保存先の設定の読み取りに失敗すると、両ファイルが保持される', async () => {
+    // 実行
+    const result = await runCli(join(buildDirectory, 'cli.mjs'), {
+      failure: 'destination-read',
+    })
+    // 検証
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      'aws configure get role_arn failed (exit code 1).',
+    )
+    expect(result.stdout + result.stderr).not.toContain('example-setting-value')
+    expect(result.settingsWritten).toBe(false)
     expect(result.savedConfig).toBe(originalConfig)
     expect(result.savedCredentials).toBe(originalCredentials)
   })

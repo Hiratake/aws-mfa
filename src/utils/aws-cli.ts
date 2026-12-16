@@ -1,6 +1,14 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
+type ProfileSetting =
+  | 'region'
+  | 'mfa_serial'
+  | 'role_arn'
+  | 'web_identity_token_file'
+  | 'sso_account_id'
+  | 'sso_role_name'
+
 /** AWS CLI の実行結果を受け取るための Promise 版 execFile */
 const execFileAsync = promisify(execFile)
 
@@ -8,7 +16,7 @@ const execFileAsync = promisify(execFile)
 export const exec = async (
   args:
     | ['configure', 'list-profiles' | 'set', ...string[]]
-    | ['configure', 'get', 'region' | 'mfa_serial', ...string[]]
+    | ['configure', 'get', ProfileSetting, ...string[]]
     | ['sts', 'get-session-token', ...string[]],
   {
     allowStderr = false,

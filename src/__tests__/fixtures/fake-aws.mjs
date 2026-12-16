@@ -48,9 +48,26 @@ const findSetting = (lines, profile, key) => {
 }
 
 switch (`${command} ${subcommand}`) {
-  case 'configure list-profiles':
-    console.log(process.env.AWS_MFA_TEST_PROFILE)
+  case 'configure list-profiles': {
+    const {
+      AWS_CONFIG_FILE,
+      AWS_SHARED_CREDENTIALS_FILE,
+      AWS_MFA_TEST_PROFILE,
+    } = process.env
+    if (AWS_MFA_TEST_PROFILE !== undefined) {
+      console.log(AWS_MFA_TEST_PROFILE)
+      break
+    }
+    if (!AWS_CONFIG_FILE || !AWS_SHARED_CREDENTIALS_FILE)
+      throw new Error('Expected profile files.')
+    const config = readFileSync(AWS_CONFIG_FILE, 'utf8')
+    const credentials = readFileSync(AWS_SHARED_CREDENTIALS_FILE, 'utf8')
+    for (const [, profile] of config.matchAll(/^\[profile ([^\r\n\]]+)\]/gm))
+      console.log(profile)
+    for (const [, profile] of credentials.matchAll(/^\[([^\r\n\]]+)\]/gm))
+      console.log(profile)
     break
+  }
   case 'sts get-session-token': {
     const tokenArgument = args[args.indexOf('--token-code') + 1]
     if (!tokenArgument?.startsWith('file://'))
@@ -86,18 +103,25 @@ switch (`${command} ${subcommand}`) {
     const profileFlag = args.indexOf('--profile')
     const profile = profileFlag === -1 ? undefined : args[profileFlag + 1]
     const file = process.env.AWS_CONFIG_FILE
-    if (!file || !profile || (key !== 'region' && key !== 'output'))
-      throw new Error('Unexpected AWS setting.')
+    if (!file || !profile) throw new Error('Unexpected AWS setting.')
 
     const config = readFileSync(file, 'utf8')
     const lines = config.split(/(?<=\n)/).filter(Boolean)
     const { section, start, end, index } = findSetting(lines, profile, key)
     if (subcommand === 'get') {
-      if (index === -1) process.exitCode = 1
+      if (
+        process.env.AWS_MFA_TEST_FAILURE === 'destination-read' &&
+        profile.endsWith('-mfa')
+      ) {
+        console.error('Cannot read example-setting-value.')
+        process.exitCode = 1
+      } else if (index === -1) process.exitCode = 1
       else console.log(lines[index].slice(lines[index].indexOf('=') + 1).trim())
       break
     }
 
+    if (key !== 'region' && key !== 'output')
+      throw new Error('Unexpected AWS setting.')
     writeFileSync('settings-written', '')
     if (process.env.AWS_MFA_TEST_FAILURE === 'save' && key === 'output') {
       writeFileSync('config-before-output-failure', config)
