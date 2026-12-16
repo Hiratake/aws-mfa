@@ -32,6 +32,13 @@ switch (`${command} ${subcommand}`) {
     console.log('ap-northeast-3')
     break
   case 'sts get-session-token': {
+    writeFileSync(
+      'sts-mfa-args',
+      JSON.stringify([
+        args[args.indexOf('--serial-number') + 1],
+        args[args.indexOf('--token-code') + 1],
+      ]),
+    )
     const regionIndex = args.indexOf('--region')
     writeFileSync(
       'sts-called',
@@ -49,6 +56,7 @@ switch (`${command} ${subcommand}`) {
     break
   }
   case 'configure set': {
+    writeFileSync('settings-written', '')
     const [key] = args
     if (process.env.AWS_MFA_TEST_FAILURE === 'save' && key === 'output') {
       console.error(process.env.AWS_MFA_TEST_CREDENTIALS)

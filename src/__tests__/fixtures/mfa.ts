@@ -64,7 +64,7 @@ export const profileSettings = [
       '--serial-number',
       'arn:aws:iam::123456789012:mfa/another-device',
     ],
-    invalidInput: 'invalid-serial-number',
+    invalidInput: 'invalid serial number',
     validationError: 'Invalid MFA serial number.',
   },
 ] as const
