@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { credentials, mfaOptions, profileSettings } from './fixtures/mfa'
 import { mfa } from '../index'
@@ -370,7 +371,14 @@ describe('mfa', () => {
         mocks.prompt.mockResolvedValueOnce(input).mockResolvedValueOnce(code)
       }
       mocks.exec
-        .mockResolvedValueOnce(JSON.stringify(credentials))
+        .mockImplementationOnce(async (args) => {
+          const argument = args[args.indexOf('--token-code') + 1]
+          expect(argument).toMatch(/^file:\/\//)
+          expect(await readFile(argument.slice('file://'.length), 'utf8')).toBe(
+            '012345',
+          )
+          return JSON.stringify(credentials)
+        })
         .mockResolvedValue('')
       // 実行
       await mfa({
@@ -386,7 +394,7 @@ describe('mfa', () => {
           '--serial-number',
           serialNumber,
           '--token-code',
-          '012345',
+          expect.stringMatching(/^file:\/\//),
         ]),
       )
       if (source === '対話')

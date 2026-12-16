@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -56,6 +57,8 @@ const runCli = async (
   const directory = mkdtempSync(join(tmpdir(), 'aws-mfa-cli-'))
 
   try {
+    const tempDirectory = join(directory, 'temporary files')
+    mkdirSync(tempDirectory)
     const credentialsFile = join(directory, 'credentials')
     writeFileSync(credentialsFile, initialCredentials, { mode: 0o600 })
     /** 代替 aws の実行スクリプト */
@@ -92,6 +95,9 @@ const runCli = async (
         env: {
           PATH: [directory, dirname(process.execPath)].join(delimiter),
           SystemRoot: process.env.SystemRoot,
+          TEMP: tempDirectory,
+          TMP: tempDirectory,
+          TMPDIR: tempDirectory,
           AWS_CONFIG_FILE: join(directory, 'config'),
           AWS_SHARED_CREDENTIALS_FILE: credentialsFile,
           AWS_MFA_TEST_PROFILE: availableProfiles,
@@ -119,11 +125,15 @@ const runCli = async (
     })
     const stsCallFile = join(directory, 'sts-called')
     const stsCalled = existsSync(stsCallFile)
+    const codeFile = stsCalled
+      ? readFileSync(join(directory, 'sts-code-file'), 'utf8')
+      : undefined
     return {
       status,
       stdout,
       stderr,
       stsCalled,
+      codeDirectoryExists: codeFile && existsSync(dirname(codeFile)),
       stsMfaArgs: stsCalled
         ? readFileSync(join(directory, 'sts-mfa-args'), 'utf8')
         : undefined,
@@ -170,6 +180,7 @@ describe('aws-mfa', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(result.stsCalled).toBe(true)
     expect(result.stsMfaArgs).toBe(JSON.stringify(['GAHT12345678', '012345']))
+    expect(result.codeDirectoryExists).toBe(false)
     expect(result.stdout + result.stderr).not.toContain(
       'Authentication successful.',
     )
@@ -282,6 +293,7 @@ aws_session_token = ${credentials.SessionToken}
       // 検証
       expect(result.status).toBe(1)
       expect(result.stderr).toContain(message)
+      expect(result.codeDirectoryExists).toBe(false)
       for (const secret of [
         mfaOptions.code,
         credentials.AccessKeyId,

@@ -1,5 +1,8 @@
 import type { MFAOptions, MFAReturn } from './types'
 import { consola } from 'consola'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { exec } from './utils/aws-cli'
 import {
   checkProfileFilesReadable,
@@ -210,6 +213,21 @@ const promptForProfileSetting = async (
   return input
 }
 
+/** AWS CLI が読み込む MFA コードのファイルを呼び出し中だけ保持する */
+const withMfaCodeFile = async (
+  code: string,
+  run: (file: string) => Promise<string>,
+) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'aws-mfa-code-'))
+  try {
+    const file = join(directory, 'token')
+    await writeFile(file, code, { mode: 0o600, flag: 'wx' })
+    return await run(file)
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
 /**
  * AWS STS から一時的な認証情報を取得する
  * @param profile 使用するプロファイル名
@@ -224,21 +242,23 @@ const getToken = async (
   code: string,
   region?: string,
 ) => {
-  const stdout = await exec([
-    'sts',
-    'get-session-token',
-    '--serial-number',
-    serialNumber,
-    '--token-code',
-    code,
-    '--query',
-    'Credentials',
-    '--profile',
-    profile,
-    '--output',
-    'json',
-    ...(region ? ['--region', region] : []),
-  ])
+  const stdout = await withMfaCodeFile(code, (file) =>
+    exec([
+      'sts',
+      'get-session-token',
+      '--serial-number',
+      serialNumber,
+      '--token-code',
+      `file://${file}`,
+      '--query',
+      'Credentials',
+      '--profile',
+      profile,
+      '--output',
+      'json',
+      ...(region ? ['--region', region] : []),
+    ]),
+  )
   /** AWS CLI の応答を、エラーに応答本文が含まれないように読み取る */
   let token: unknown
   try {

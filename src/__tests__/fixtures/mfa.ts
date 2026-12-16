@@ -5,7 +5,7 @@ export const mfaOptions = {
   profile: 'example',
   region: 'ap-northeast-1',
   serialNumber: 'arn:aws:iam::123456789012:mfa/example',
-  code: '123456',
+  code: '654321',
   quiet: false,
 } satisfies MFAOptions
 
