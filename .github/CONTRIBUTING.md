@@ -59,13 +59,18 @@
 
 プロジェクトによっては `ESLint` でコードの整形まで行っているものもありますが、このプロジェクトではそのような設定にはしておりません。
 
-## Release
+## 📚 Developer Documentation
+
+- [AWS プロファイルの保存と復旧](../docs/profile-storage.md)
+- [テストと配布物の検証](../docs/testing.md)
+
+## 🏷️ Release
 
 Release Please は `main` のコミットから次のバージョンを判定し、`package.json` と `CHANGELOG.md` を更新するリリース PR を作成します。公開したいタイミングで、必須チェックがすべて成功したリリース PR をマージします。
 
 Release ワークフローは、作成された GitHub Release のタグが指すコミットで CI を実行します。CI、バージョンの照合、署名監査が成功すると、npm Trusted Publishing で公開します。CI または npm 公開ジョブが失敗した場合は、原因を確認してから同じワークフロー実行の **Re-run failed jobs** を選びます。
 
-### Repository Settings
+### ⚙️ Repository Settings
 
 1. **Settings → General → Pull Requests** で Squash merge を有効にし、既定のコミットメッセージを **Pull request title and description** に設定します。
 2. **Settings → Actions → General** で **Allow GitHub Actions to create and approve pull requests** を有効にします。Release Please が作成・更新した PR で **Approve workflows to run** が表示されたら承認し、チェックを実行します。
