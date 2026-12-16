@@ -5,6 +5,7 @@ import {
   checkProfileFilesReadable,
   recoverProfileFiles,
   updateCredentials,
+  updateProfileConfig,
 } from './utils/credentials'
 import { writeProfileCredentials } from './utils/credentials-file'
 
@@ -78,18 +79,13 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
     )
 
   // MFA 入力がそろってから、対話で補った設定を元のプロファイルに保存する
-  if (!configuredRegion) {
-    await exec(['configure', 'set', 'region', region, '--profile', profile])
-  }
-  if (!configuredSerialNumber) {
-    await exec([
-      'configure',
-      'set',
-      'mfa_serial',
-      serialNumber,
-      '--profile',
-      profile,
-    ])
+  if (!configuredRegion || !configuredSerialNumber) {
+    await updateProfileConfig(async (env) => {
+      if (!configuredRegion)
+        await saveMissingSetting(profile, 'region', region, env)
+      if (!configuredSerialNumber)
+        await saveMissingSetting(profile, 'mfa_serial', serialNumber, env)
+    })
   }
 
   /** AWS STS による一時的な認証情報 */
@@ -171,17 +167,32 @@ const validateMfaSerialNumber = (input: unknown) => {
 const getProfileSetting = async (
   profile: string,
   setting: keyof typeof profileSettingPrompts,
+  env?: NodeJS.ProcessEnv,
 ) => {
-  const stdout = await exec([
-    'configure',
-    'get',
-    setting,
-    '--profile',
-    profile,
-    '--output',
-    'text',
-  ])
+  const stdout = await exec(
+    ['configure', 'get', setting, '--profile', profile, '--output', 'text'],
+    env && { env },
+  )
   return stdout.trim()
+}
+
+/** ロック取得後の作業用コピーを確認し、対話中に保存された値を保護する */
+const saveMissingSetting = async (
+  profile: string,
+  setting: keyof typeof profileSettingPrompts,
+  value: string,
+  env: NodeJS.ProcessEnv,
+) => {
+  const current = await getProfileSetting(profile, setting, env)
+  if (!current) {
+    await exec(['configure', 'set', setting, value, '--profile', profile], {
+      env,
+    })
+  } else if (current !== value.trim()) {
+    throw new Error(
+      'AWS profile settings changed during input. Run aws-mfa again.',
+    )
+  }
 }
 
 /** 不足している値を対話で受け取り、検証する */

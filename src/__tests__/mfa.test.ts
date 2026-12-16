@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
     vi.fn<
       (update: (env: NodeJS.ProcessEnv) => Promise<void>) => Promise<void>
     >(),
+  /** 作業用の設定ファイルを使う更新処理をモックする */
+  updateProfileConfig:
+    vi.fn<
+      (update: (env: NodeJS.ProcessEnv) => Promise<void>) => Promise<void>
+    >(),
   /** ユーザーの対話入力を受け取る consola.prompt をモックする */
   prompt: vi.fn(),
 }))
@@ -31,6 +36,7 @@ vi.mock('../utils/credentials', () => ({
   checkProfileFilesReadable: mocks.checkProfileFilesReadable,
   recoverProfileFiles: mocks.recoverProfileFiles,
   updateCredentials: mocks.updateCredentials,
+  updateProfileConfig: mocks.updateProfileConfig,
 }))
 vi.mock('../utils/credentials-file', () => ({
   writeProfileCredentials: mocks.writeProfileCredentials,
@@ -54,6 +60,9 @@ describe('mfa', () => {
     mocks.checkProfileFilesReadable.mockResolvedValue(undefined)
     mocks.updateCredentials.mockImplementation((update) =>
       update({ AWS_SHARED_CREDENTIALS_FILE: 'staged-credentials' }),
+    )
+    mocks.updateProfileConfig.mockImplementation((update) =>
+      update({ AWS_CONFIG_FILE: 'staged-config' }),
     )
   })
 
@@ -247,7 +256,7 @@ describe('mfa', () => {
       await mfa({ ...mfaOptions, [option]: '' })
       // 検証
       expect(mocks.prompt).not.toHaveBeenCalled()
-      expect(mocks.exec).toHaveBeenCalledWith(lookupCommand)
+      expect(mocks.exec).toHaveBeenCalledWith(lookupCommand, undefined)
       expect(mocks.exec.mock.calls.map(([args]) => args)).toContainEqual(
         expect.arrayContaining([...expectedArguments]),
       )
@@ -267,6 +276,7 @@ describe('mfa', () => {
         .mockResolvedValueOnce('example\n')
         .mockResolvedValueOnce(output)
         .mockResolvedValueOnce('')
+        .mockResolvedValueOnce('')
         .mockResolvedValueOnce(JSON.stringify(credentials))
         .mockResolvedValue('')
       mocks.prompt.mockResolvedValueOnce(input)
@@ -275,14 +285,10 @@ describe('mfa', () => {
 
       // 検証
       expect(mocks.prompt).toHaveBeenCalledOnce()
-      expect(mocks.exec).toHaveBeenCalledWith([
-        'configure',
-        'set',
-        setting,
-        input,
-        '--profile',
-        'example',
-      ])
+      expect(mocks.exec).toHaveBeenCalledWith(
+        ['configure', 'set', setting, input, '--profile', 'example'],
+        { env: { AWS_CONFIG_FILE: 'staged-config' } },
+      )
     },
   )
 
@@ -308,6 +314,7 @@ describe('mfa', () => {
       // 準備
       mocks.exec
         .mockResolvedValueOnce('example\n')
+        .mockResolvedValueOnce('')
         .mockResolvedValueOnce('')
         .mockRejectedValueOnce(new Error('aws configure set failed.'))
       mocks.prompt.mockResolvedValueOnce(input)
@@ -356,7 +363,10 @@ describe('mfa', () => {
       if (source === '保存済み設定')
         mocks.exec.mockResolvedValueOnce(`${input}\n`)
       if (source === '対話') {
-        mocks.exec.mockResolvedValueOnce('').mockResolvedValueOnce('')
+        mocks.exec
+          .mockResolvedValueOnce('')
+          .mockResolvedValueOnce('')
+          .mockResolvedValueOnce('')
         mocks.prompt.mockResolvedValueOnce(input).mockResolvedValueOnce(code)
       }
       mocks.exec
@@ -380,14 +390,17 @@ describe('mfa', () => {
         ]),
       )
       if (source === '対話')
-        expect(mocks.exec).toHaveBeenCalledWith([
-          'configure',
-          'set',
-          'mfa_serial',
-          serialNumber,
-          '--profile',
-          'example',
-        ])
+        expect(mocks.exec).toHaveBeenCalledWith(
+          [
+            'configure',
+            'set',
+            'mfa_serial',
+            serialNumber,
+            '--profile',
+            'example',
+          ],
+          { env: { AWS_CONFIG_FILE: 'staged-config' } },
+        )
     },
   )
 
