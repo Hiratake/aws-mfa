@@ -3,6 +3,7 @@ import { consola } from 'consola'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { isatty } from 'node:tty'
 import { exec } from './utils/aws-cli'
 import {
   checkProfileFilesReadable,
@@ -15,6 +16,15 @@ import { writeProfileCredentials } from './utils/credentials-file'
 
 /** プロファイル選択に伴う想定内の終了を表す */
 export class ProfileSelectionError extends Error {}
+
+/** 対話端末なしで認証するために必要な引数を案内する */
+export class InteractiveInputRequiredError extends Error {
+  constructor(flags: string[]) {
+    super(
+      `Cannot prompt without an interactive terminal. Specify ${flags.join(', ')}.`,
+    )
+  }
+}
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   await recoverProfileFiles()
@@ -41,6 +51,11 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
     if (!profiles.length) {
       throw new ProfileSelectionError(
         'No eligible AWS profiles found. Run aws configure to set up a source profile.',
+      )
+    }
+    if (!isatty(0)) {
+      throw new InteractiveInputRequiredError(
+        requestedCode ? ['--profile'] : ['--profile', '--code'],
       )
     }
     // プロファイルを選択
@@ -70,6 +85,13 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
 
   if (!configuredRegion || !configuredSerialNumber) {
     await checkProfileFilesReadable()
+  }
+  if (!isatty(0)) {
+    const missing = []
+    if (!configuredRegion) missing.push('--region')
+    if (!configuredSerialNumber) missing.push('--serialNumber')
+    if (!requestedCode) missing.push('--code')
+    if (missing.length) throw new InteractiveInputRequiredError(missing)
   }
   const region = configuredRegion || (await promptForProfileSetting('region'))
   const serialNumber =

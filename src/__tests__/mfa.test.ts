@@ -43,6 +43,10 @@ vi.mock('../utils/credentials-file', () => ({
   writeProfileCredentials: mocks.writeProfileCredentials,
 }))
 vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
+vi.mock('node:tty', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:tty')>()),
+  isatty: () => true,
+}))
 
 /** AWS CLI がプロファイル一覧と一時認証情報を返し、設定の保存に成功する */
 const mockSuccessfulAuthentication = (profiles = 'example\n') => {
