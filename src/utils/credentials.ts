@@ -10,7 +10,6 @@ import {
   readFile,
   realpath,
   rename,
-  rm,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -18,14 +17,18 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import {
+  discardStagedProfile,
   fingerprint,
   finishJournal,
   hasJournalReference,
+  hasStagingRegistration,
   ProfileRestoreError,
   publishJournal,
   readJournalReference,
   readProfileFile,
   recoverJournal,
+  recoverStagedProfile,
+  registerStagedProfile,
 } from './profile-journal.ts'
 
 /** ファイルシステムのエラーコードを確認する */
@@ -71,10 +74,11 @@ export const checkProfileFilesReadable = async () => {
 
 /** 保存ロックの競合を他の保存エラーから区別する */
 class ProfileLockError extends Error {}
+class ProfileLockBusyError extends ProfileLockError {}
 
 /** 専用ファイル上の SQLite 排他トランザクションで OS のロックを取得する */
-const acquireLock = async (lock: DatabaseSync) => {
-  const deadline = Date.now() + 3000
+const acquireLock = async (lock: DatabaseSync, timeout: number) => {
+  const deadline = Date.now() + timeout
   for (;;) {
     try {
       lock.exec('BEGIN EXCLUSIVE')
@@ -88,7 +92,7 @@ const acquireLock = async (lock: DatabaseSync) => {
       ))
         throw error
       if (Date.now() >= deadline) {
-        throw new ProfileLockError(
+        throw new ProfileLockBusyError(
           'AWS profile files are locked by another process.',
           { cause: error },
         )
@@ -99,7 +103,11 @@ const acquireLock = async (lock: DatabaseSync) => {
 }
 
 /** ロック用ファイルは同じパスを使い続け、接続を閉じてロックを解放する */
-const withProfileLock = async (file: string, update: () => Promise<void>) => {
+const withProfileLock = async (
+  file: string,
+  update: () => Promise<void>,
+  timeout = 3000,
+) => {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const path = `${file}.aws-mfa.lock`
   try {
@@ -114,7 +122,7 @@ const withProfileLock = async (file: string, update: () => Promise<void>) => {
   const { DatabaseSync } = await import('node:sqlite')
   const lock = new DatabaseSync(path, { timeout: 0 })
   try {
-    await acquireLock(lock)
+    await acquireLock(lock, timeout)
     await update()
   } finally {
     lock.close()
@@ -145,6 +153,7 @@ const withRecoveredProfiles = async (
       // 追加のパスが見つかった場合は、一度解放してから同じパス順で取り直す
       if (required.size !== locked.length) return
       for (const journal of journals.values()) await recoverJournal(journal)
+      for (const path of locked) await recoverStagedProfile(path)
       await update?.()
     }
     await visit(locked)
@@ -158,6 +167,15 @@ export const recoverProfileFiles = async () => {
     const files = await Promise.all(
       Object.values(profilePaths()).map(resolveFile),
     )
+    for (const file of new Set(files)) {
+      if (!(await hasStagingRegistration(file))) continue
+      try {
+        await withProfileLock(file, () => recoverStagedProfile(file), 0)
+      } catch (error) {
+        // 保存中なら起動時の回収は見送り、次回の起動や保存時に再確認する
+        if (!(error instanceof ProfileLockBusyError)) throw error
+      }
+    }
     if ((await Promise.all(files.map(hasJournalReference))).some(Boolean))
       await withRecoveredProfiles(files)
   } catch (error) {
@@ -197,6 +215,7 @@ const withStagedFile = async (
     const original = await readProfileFile(file)
     if (original) await access(file, constants.W_OK)
     const path = join(directory, 'profile')
+    await registerStagedProfile({ file, directory })
     await writeFile(path, original ?? '', { mode: 0o600, flag: 'wx' })
     staged = {
       file,
@@ -225,7 +244,7 @@ const withStagedFile = async (
     await update(staged)
   } finally {
     if (!staged?.retainForRecovery)
-      await rm(directory, { recursive: true, force: true }).catch(() => {})
+      await discardStagedProfile({ file, directory }).catch(() => {})
   }
 }
 

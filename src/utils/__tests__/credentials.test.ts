@@ -223,12 +223,18 @@ region = us-east-1
     const config = join(directory, 'config')
     const originalConfig = '[profile existing]\noutput = json\n'
     await writeFile(config, originalConfig)
+    const unregistered = await mkdtemp(join(directory, '.aws-mfa-'))
+    await writeFile(join(unregistered, 'profile'), 'unregistered')
     const module = new URL('../credentials.ts', import.meta.url).href
     const script = `
       import { appendFile } from 'node:fs/promises'
       import { once } from 'node:events'
-      import { updateCredentials } from ${JSON.stringify(module)}
+      import { recoverProfileFiles, updateCredentials } from ${JSON.stringify(module)}
       const role = process.argv[1]
+      if (role === 'recovery') {
+        await recoverProfileFiles()
+        process.exit(0)
+      }
       const save = () => updateCredentials(async (env) => {
         const file = env.AWS_SHARED_CREDENTIALS_FILE
         await appendFile(file, '[' + role + ']\\naws_access_key_id = example-new-key\\n')
@@ -259,6 +265,18 @@ region = us-east-1
       // 実行
       const held = await receiveMessage(holder)
       expect(held).toHaveProperty('staged', expect.any(String))
+      const assertStartupRecovery = async () => {
+        const recovery = start('recovery')
+        children.push(recovery)
+        expect(await once(recovery, 'exit')).toEqual([0, null])
+      }
+      await assertStartupRecovery()
+      expect(await readFile(held.staged, 'utf8')).toContain('[holder]')
+      expect(await readFile(held.config, 'utf8')).toContain('[profile holder]')
+      await expect(stat(`${config}.aws-mfa.recovery`)).rejects.toHaveProperty(
+        'code',
+        'ENOENT',
+      )
       const follower = start('follower')
       children.push(follower)
       expect(await receiveMessage(follower)).toEqual({
@@ -270,6 +288,18 @@ region = us-east-1
       const holderExit = once(holder, 'exit')
       expect(holder.kill('SIGKILL')).toBe(true)
       await holderExit
+      await assertStartupRecovery()
+      for (const path of [
+        held.staged,
+        held.config,
+        `${config}.aws-mfa.staging`,
+        `${credentialsFile}.aws-mfa.staging`,
+      ])
+        await expect(stat(path)).rejects.toHaveProperty('code', 'ENOENT')
+      expect(await readFile(join(unregistered, 'profile'), 'utf8')).toBe(
+        'unregistered',
+      )
+      expect(await readFile(config, 'utf8')).toBe(originalConfig)
       expect(await readFile(credentialsFile, 'utf8')).toBe(original)
       const resumed = receiveMessage(follower)
       const followerExit = once(follower, 'exit')
@@ -446,9 +476,11 @@ region = us-east-1
       const files = await readdir(directory)
       const recoveryFiles = files.filter(
         (file) =>
-          file.endsWith('.aws-mfa.recovery') || file.startsWith('.aws-mfa-'),
+          file.endsWith('.aws-mfa.recovery') ||
+          file.endsWith('.aws-mfa.staging') ||
+          file.startsWith('.aws-mfa-'),
       )
-      expect(recoveryFiles).toHaveLength(external ? 4 : 0)
+      expect(recoveryFiles).toHaveLength(external ? 6 : 0)
       await expect(stat(other)).rejects.toHaveProperty('code', 'ENOENT')
     },
     10000,

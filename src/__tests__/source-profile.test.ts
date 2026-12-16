@@ -1,5 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -62,6 +69,7 @@ describe('mfa', () => {
     const concurrent = original + 'mfa_serial = GAHT12345678\n'
     try {
       await writeFile(config, original)
+      const target = await realpath(config)
       vi.stubEnv('AWS_CONFIG_FILE', config)
       vi.stubEnv('AWS_SHARED_CREDENTIALS_FILE', join(dir, 'credentials'))
       const { rename } =
@@ -69,7 +77,7 @@ describe('mfa', () => {
           'node:fs/promises',
         )
       mocks.rename.mockImplementation(async (from, to) => {
-        if (failure === 'rename') throw new Error(message)
+        if (failure === 'rename' && to === target) throw new Error(message)
         await rename(from, to)
       })
       mocks.prompt
@@ -126,9 +134,9 @@ describe('mfa', () => {
             ? concurrent
             : original,
       )
-      expect(mocks.rename).toHaveBeenCalledTimes(
-        ['rename', 'sts'].includes(failure) ? 1 : 0,
-      )
+      expect(
+        mocks.rename.mock.calls.filter(([, to]) => to === target),
+      ).toHaveLength(['rename', 'sts'].includes(failure) ? 1 : 0)
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 3 })
     }
