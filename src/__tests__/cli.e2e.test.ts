@@ -30,6 +30,26 @@ aws_session_token = old-session-token
 aws_access_key_id = other-key
 `
 
+/** 元のプロファイルと更新対象外のプロファイルの設定 */
+const sourceConfig = `[profile example]
+region = ap-northeast-3
+output = table
+`
+const otherConfig = `[profile other]
+# 維持される設定
+region = us-east-1
+output = yaml
+`
+
+/** 更新対象にも保持すべき別の設定がある場合の設定ファイル */
+const originalConfig = `${sourceConfig}
+[profile example-mfa]
+region = us-west-2
+output = text
+cli_pager =
+
+${otherConfig}`
+
 /** 代替 aws を使って、ビルド済み CLI を独立したプロセスで起動する */
 const runCli = async (
   entry: string,
@@ -42,6 +62,7 @@ const runCli = async (
     code = mfaOptions.code,
     serialNumber = mfaOptions.serialNumber,
     initialCredentials = originalCredentials,
+    initialConfig = originalConfig,
   }: {
     failure?: 'sts' | 'save'
     quiet?: boolean
@@ -51,6 +72,7 @@ const runCli = async (
     code?: string
     serialNumber?: string
     initialCredentials?: string
+    initialConfig?: string
   } = {},
 ) => {
   /** AWS コマンドと設定ファイルを隔離する一時ディレクトリ */
@@ -61,6 +83,8 @@ const runCli = async (
     mkdirSync(tempDirectory)
     const credentialsFile = join(directory, 'credentials')
     writeFileSync(credentialsFile, initialCredentials, { mode: 0o600 })
+    const configFile = join(directory, 'config')
+    writeFileSync(configFile, initialConfig, { mode: 0o600 })
     /** 代替 aws の実行スクリプト */
     const fakeAws = readFileSync(
       new URL('./fixtures/fake-aws.mjs', import.meta.url),
@@ -98,7 +122,7 @@ const runCli = async (
           TEMP: tempDirectory,
           TMP: tempDirectory,
           TMPDIR: tempDirectory,
-          AWS_CONFIG_FILE: join(directory, 'config'),
+          AWS_CONFIG_FILE: configFile,
           AWS_SHARED_CREDENTIALS_FILE: credentialsFile,
           AWS_MFA_TEST_PROFILE: availableProfiles,
           AWS_MFA_TEST_CREDENTIALS: JSON.stringify(credentials),
@@ -128,6 +152,7 @@ const runCli = async (
     const codeFile = stsCalled
       ? readFileSync(join(directory, 'sts-code-file'), 'utf8')
       : undefined
+    const failedConfigFile = join(directory, 'config-before-output-failure')
     return {
       status,
       stdout,
@@ -140,6 +165,10 @@ const runCli = async (
       settingsWritten: existsSync(join(directory, 'settings-written')),
       stsRegionArgs: stsCalled ? readFileSync(stsCallFile, 'utf8') : undefined,
       savedCredentials: readFileSync(credentialsFile, 'utf8'),
+      savedConfig: readFileSync(configFile, 'utf8'),
+      configBeforeOutputFailure: existsSync(failedConfigFile)
+        ? readFileSync(failedConfigFile, 'utf8')
+        : undefined,
     }
   } finally {
     // Windows では子プロセスの終了直後に一時ディレクトリの削除が失敗することがある
@@ -212,23 +241,37 @@ describe('aws-mfa', () => {
 
   test.each([
     {
-      label: '明示したリージョンが STS に渡される',
+      label:
+        '明示したリージョンが STS に渡され、既存の保存先の設定が更新される',
       region: mfaOptions.region,
       expected: `--region ${mfaOptions.region}`,
+      initialConfig: originalConfig,
+      expectedConfig: originalConfig
+        .replace('region = us-west-2', `region = ${mfaOptions.region}`)
+        .replace('output = text', 'output = json'),
     },
     {
-      label: 'リージョンを省略すると、リージョン引数なしで STS が呼び出される',
+      label:
+        'リージョンを省略すると、STS には指定せず元のリージョンで保存先の設定が追加される',
       region: '',
       expected: '',
+      initialConfig: `${sourceConfig}\n${otherConfig}`,
+      expectedConfig: `${sourceConfig}
+${otherConfig}
+[profile example-mfa]
+region = ap-northeast-3
+output = json
+`,
     },
-  ])('$label', async ({ region, expected }) => {
+  ])('$label', async ({ region, expected, initialConfig, expectedConfig }) => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, { region })
+    const result = await runCli(entry, { region, initialConfig })
     // 検証
     expect(result.status, result.stderr).toBe(0)
     expect(result.stsRegionArgs).toBe(expected)
+    expect(result.savedConfig).toBe(expectedConfig)
   })
 
   test('CRLF の認証情報を更新すると、他のプロファイルと改行が保持される', async () => {
@@ -266,7 +309,7 @@ aws_session_token = ${credentials.SessionToken}
 `)
   })
 
-  test('作業用の設定ファイルへの書き込みに失敗すると、元の認証情報が保持される', async () => {
+  test('作業用ファイルの出力形式の書き込みに失敗すると、元の設定と認証情報が保持される', async () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
@@ -274,6 +317,13 @@ aws_session_token = ${credentials.SessionToken}
     // 検証
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Failed to save temporary credentials.')
+    expect(result.configBeforeOutputFailure).toBe(
+      originalConfig.replace(
+        'region = us-west-2',
+        `region = ${mfaOptions.region}`,
+      ),
+    )
+    expect(result.savedConfig).toBe(originalConfig)
     expect(result.savedCredentials).toBe(originalCredentials)
   })
 
