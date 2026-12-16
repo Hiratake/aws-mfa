@@ -38,6 +38,8 @@ const runCli = async (
     profile = mfaOptions.profile,
     availableProfiles = mfaOptions.profile,
     region = mfaOptions.region,
+    code = mfaOptions.code,
+    serialNumber = mfaOptions.serialNumber,
     initialCredentials = originalCredentials,
   }: {
     failure?: 'sts' | 'save'
@@ -45,6 +47,8 @@ const runCli = async (
     profile?: string
     availableProfiles?: string
     region?: string
+    code?: string
+    serialNumber?: string
     initialCredentials?: string
   } = {},
 ) => {
@@ -77,9 +81,9 @@ const runCli = async (
         ...(profile ? ['--profile', profile] : []),
         ...(region ? ['--region', region] : []),
         '--serialNumber',
-        mfaOptions.serialNumber,
+        serialNumber,
         '--code',
-        mfaOptions.code,
+        code,
       ],
       {
         cwd: directory,
@@ -120,6 +124,10 @@ const runCli = async (
       stdout,
       stderr,
       stsCalled,
+      stsMfaArgs: stsCalled
+        ? readFileSync(join(directory, 'sts-mfa-args'), 'utf8')
+        : undefined,
+      settingsWritten: existsSync(join(directory, 'settings-written')),
       stsRegionArgs: stsCalled ? readFileSync(stsCallFile, 'utf8') : undefined,
       savedCredentials: readFileSync(credentialsFile, 'utf8'),
     }
@@ -149,14 +157,19 @@ describe('aws-mfa', () => {
     }
   })
 
-  test('quiet オプションを指定して認証に成功すると、成功メッセージが非表示になる', async () => {
+  test('前後に空白のある MFA 引数でも認証でき、quiet では成功メッセージが非表示になる', async () => {
     // 準備
     const entry = join(buildDirectory, 'cli.mjs')
     // 実行
-    const result = await runCli(entry, { quiet: true })
+    const result = await runCli(entry, {
+      quiet: true,
+      code: ' 012345 ',
+      serialNumber: ' GAHT12345678 ',
+    })
     // 検証
     expect(result.status, result.stderr).toBe(0)
     expect(result.stsCalled).toBe(true)
+    expect(result.stsMfaArgs).toBe(JSON.stringify(['GAHT12345678', '012345']))
     expect(result.stdout + result.stderr).not.toContain(
       'Authentication successful.',
     )
@@ -279,4 +292,16 @@ aws_session_token = ${credentials.SessionToken}
       }
     },
   )
+
+  test('不正な MFA コードを CLI で指定すると、入力値を表示せず保存前に拒否される', async () => {
+    // 準備
+    const code = '12345x'
+    // 実行
+    const result = await runCli(join(buildDirectory, 'cli.mjs'), { code })
+    // 検証
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Invalid MFA code.')
+    expect(result.stdout + result.stderr).not.toContain(code)
+    expect(result.stsCalled || result.settingsWritten).toBe(false)
+  })
 })

@@ -339,33 +339,92 @@ describe('mfa', () => {
     expect(mocks.updateCredentials).not.toHaveBeenCalled()
   })
 
-  test('先頭がゼロの MFA コードを入力すると、ゼロを保持したまま STS に渡される', async () => {
-    // 準備
-    mockSuccessfulAuthentication()
-    mocks.prompt.mockResolvedValueOnce('012345')
-    // 実行
-    await mfa({ ...mfaOptions, code: '' })
-    // 検証
-    expect(mocks.exec).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        'sts',
-        'get-session-token',
-        '--token-code',
-        '012345',
-      ]),
-    )
-  })
+  test.each(
+    ['引数', '対話', '保存済み設定'].flatMap((source) =>
+      [mfaOptions.serialNumber, 'GAHT12345678'].map((serialNumber) => ({
+        source,
+        serialNumber,
+      })),
+    ),
+  )(
+    '$source の有効な MFA 入力は空白を除き先頭のゼロを保持して STS に渡される',
+    async ({ source, serialNumber }) => {
+      // 準備
+      const input = `  ${serialNumber}\t`
+      const code = ' 012345\t'
+      mocks.exec.mockResolvedValueOnce('example\n')
+      if (source === '保存済み設定')
+        mocks.exec.mockResolvedValueOnce(`${input}\n`)
+      if (source === '対話') {
+        mocks.exec.mockResolvedValueOnce('').mockResolvedValueOnce('')
+        mocks.prompt.mockResolvedValueOnce(input).mockResolvedValueOnce(code)
+      }
+      mocks.exec
+        .mockResolvedValueOnce(JSON.stringify(credentials))
+        .mockResolvedValue('')
+      // 実行
+      await mfa({
+        ...mfaOptions,
+        serialNumber: source === '引数' ? input : '',
+        code: source === '対話' ? '' : code,
+      })
+      // 検証
+      expect(mocks.exec).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          'sts',
+          'get-session-token',
+          '--serial-number',
+          serialNumber,
+          '--token-code',
+          '012345',
+        ]),
+      )
+      if (source === '対話')
+        expect(mocks.exec).toHaveBeenCalledWith([
+          'configure',
+          'set',
+          'mfa_serial',
+          serialNumber,
+          '--profile',
+          'example',
+        ])
+    },
+  )
 
-  test('桁数が足りない MFA コードを入力すると、STS を呼び出す前にエラーになる', async () => {
-    // 準備
-    mocks.exec.mockResolvedValueOnce('example\n')
-    mocks.prompt.mockResolvedValueOnce('12345')
-    // 実行・検証
-    await expect(mfa({ ...mfaOptions, code: '' })).rejects.toThrow(
-      'Invalid MFA code.',
-    )
-    expect(mocks.exec).not.toHaveBeenCalledWith(
-      expect.arrayContaining(['sts', 'get-session-token']),
-    )
-  })
+  test.each([
+    ['引数', 'code', '12a45'],
+    ['引数', 'serialNumber', 'GAHT 12345678'],
+    ['保存済み設定', 'serialNumber', 'short123'],
+    ['対話', 'code', '12345'],
+    ['対話', 'serialNumber', '*'.repeat(10)],
+  ] as const)(
+    '%s の不正な %s は入力値を表示せず保存前に拒否される',
+    async (source, field, input) => {
+      // 準備
+      mocks.exec.mockResolvedValueOnce('example\n').mockResolvedValueOnce('')
+      if (field === 'serialNumber' && source !== '引数')
+        mocks.exec.mockResolvedValueOnce(source === '保存済み設定' ? input : '')
+      if (source === '対話')
+        mocks.prompt
+          .mockResolvedValueOnce('ap-northeast-1')
+          .mockResolvedValueOnce(input)
+      // 実行・検証
+      await expect(
+        mfa({
+          ...mfaOptions,
+          region: '',
+          [field]: source === '引数' ? input : '',
+        }),
+      ).rejects.toHaveProperty(
+        'message',
+        field === 'code' ? 'Invalid MFA code.' : 'Invalid MFA serial number.',
+      )
+      expect(
+        mocks.exec.mock.calls.every(
+          ([args]) => args[0] === 'configure' && args[1] !== 'set',
+        ),
+      ).toBe(true)
+      expect(mocks.updateCredentials).not.toHaveBeenCalled()
+    },
+  )
 })

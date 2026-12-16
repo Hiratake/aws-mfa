@@ -19,10 +19,11 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   let profile = options.profile
   /** 明示されたリージョン */
   const requestedRegion = options.region
-  /** 明示されたシリアルナンバー */
-  const requestedSerialNumber = options.serialNumber
-  /** MFAコード */
-  let code = options.code
+  /** 明示されたコードは対話前に検証する */
+  const requestedCode =
+    options.code === '' || options.code === undefined
+      ? undefined
+      : validateMfaCode(options.code)
 
   if (profile) {
     // 指定されたプロファイルが存在するか確認
@@ -53,29 +54,42 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** プロファイルに保存された値は、対話や保存を始める前に読み取る */
   const configuredRegion =
     requestedRegion || (await getProfileSetting(profile, 'region'))
+  const serialNumberInput =
+    options.serialNumber === '' || options.serialNumber === undefined
+      ? await getProfileSetting(profile, 'mfa_serial')
+      : options.serialNumber
   const configuredSerialNumber =
-    requestedSerialNumber || (await getProfileSetting(profile, 'mfa_serial'))
+    serialNumberInput === '' ? '' : validateMfaSerialNumber(serialNumberInput)
 
   if (!configuredRegion || !configuredSerialNumber) {
     await checkProfileFilesReadable()
   }
-  const region =
-    configuredRegion || (await promptForProfileSetting(profile, 'region'))
+  const region = configuredRegion || (await promptForProfileSetting('region'))
   const serialNumber =
-    configuredSerialNumber ||
-    (await promptForProfileSetting(profile, 'mfa_serial'))
+    configuredSerialNumber || (await promptForProfileSetting('mfa_serial'))
 
-  if (!code) {
-    code = await (async () => {
-      const input = await consola.prompt('Enter your MFA code', {
+  const code =
+    requestedCode ??
+    validateMfaCode(
+      await consola.prompt('Enter your MFA code', {
         type: 'text',
         placeholder: '123456',
-      })
-      if (!/^\d{6}$/.test(input)) {
-        throw new Error('Invalid MFA code.')
-      }
-      return input.trim()
-    })()
+      }),
+    )
+
+  // MFA 入力がそろってから、対話で補った設定を元のプロファイルに保存する
+  if (!configuredRegion) {
+    await exec(['configure', 'set', 'region', region, '--profile', profile])
+  }
+  if (!configuredSerialNumber) {
+    await exec([
+      'configure',
+      'set',
+      'mfa_serial',
+      serialNumber,
+      '--profile',
+      profile,
+    ])
   }
 
   /** AWS STS による一時的な認証情報 */
@@ -90,7 +104,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
       aws_session_token: token.SessionToken,
     })
     for (const [key, value] of Object.entries({
-      region,
+      region: configuredRegion || region.trim(),
       output: 'json',
     })) {
       await exec(['configure', 'set', key, value, '--profile', mfaProfile], {
@@ -131,13 +145,26 @@ const profileSettingPrompts = {
   region: {
     message: 'Enter your region',
     placeholder: 'ap-northeast-1',
-    error: 'Invalid region.',
   },
   mfa_serial: {
     message: 'Enter your MFA serial number',
     placeholder: 'arn:aws:iam::123456789012:mfa/user',
-    error: 'Invalid MFA serial number.',
   },
+}
+
+/** 先頭のゼロを保持し、STS が受け付ける半角数字6桁にそろえる */
+const validateMfaCode = (input: unknown) => {
+  const code = typeof input === 'string' ? input.trim() : ''
+  if (!/^[0-9]{6}$/.test(code)) throw new Error('Invalid MFA code.')
+  return code
+}
+
+/** STS の文字種と長さの制約を、仮想デバイスの ARN とハードウェアの番号に適用する */
+const validateMfaSerialNumber = (input: unknown) => {
+  const serialNumber = typeof input === 'string' ? input.trim() : ''
+  if (!/^[A-Za-z0-9_+=/:,.@-]{9,256}$/.test(serialNumber))
+    throw new Error('Invalid MFA serial number.')
+  return serialNumber
 }
 
 /** プロファイルの値を取得し、未登録や空欄は空文字として扱う */
@@ -157,9 +184,8 @@ const getProfileSetting = async (
   return stdout.trim()
 }
 
-/** 不足している値の対話入力を検証し、元のプロファイルに保存する */
+/** 不足している値を対話で受け取り、検証する */
 const promptForProfileSetting = async (
-  profile: string,
   setting: keyof typeof profileSettingPrompts,
 ) => {
   const prompt = profileSettingPrompts[setting]
@@ -167,15 +193,10 @@ const promptForProfileSetting = async (
     type: 'text',
     placeholder: prompt.placeholder,
   })
-  const value = input?.trim()
-  if (
-    !value ||
-    (setting === 'mfa_serial' && !/^arn:aws:iam::\d{12}:mfa\//.test(input))
-  ) {
-    throw new Error(prompt.error)
-  }
-  await exec(['configure', 'set', setting, input, '--profile', profile])
-  return value
+  if (setting === 'mfa_serial') return validateMfaSerialNumber(input)
+  if (typeof input !== 'string' || !input.trim())
+    throw new Error('Invalid region.')
+  return input
 }
 
 /**
