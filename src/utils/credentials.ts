@@ -317,7 +317,10 @@ export const updateProfileConfig = async (
   )
 }
 
-/** AWS CLI に作業用のコピーを渡し、全書き込みが成功した場合に置き換える */
+/** 保存先で別の認証方式が設定されている場合のエラー */
+export class DestinationProfileConflictError extends Error {}
+
+/** 作業用のコピーを更新し、すべての書き込みが成功した場合に置き換える */
 export const updateCredentials = async (
   update: (env: NodeJS.ProcessEnv) => Promise<void>,
 ) => {
@@ -342,7 +345,8 @@ export const updateCredentials = async (
   } catch (error) {
     if (
       error instanceof ProfileLockError ||
-      error instanceof ProfileRestoreError
+      error instanceof ProfileRestoreError ||
+      error instanceof DestinationProfileConflictError
     )
       throw error
     throw new Error('Failed to save temporary credentials.', { cause: error })
