@@ -2,7 +2,11 @@
 import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { description, name, version } from '../package.json'
-import { mfa, ProfileSelectionError } from './mfa'
+import {
+  InteractiveInputRequiredError,
+  mfa,
+  ProfileSelectionError,
+} from './mfa'
 import { DestinationProfileConflictError } from './utils/credentials'
 
 const main = defineCommand({
@@ -53,7 +57,9 @@ const main = defineCommand({
       code: args.code,
       quiet: args.quiet,
     }).catch((error: unknown) => {
-      if (!args.quiet) {
+      if (error instanceof InteractiveInputRequiredError) {
+        consola.error(error.message)
+      } else if (!args.quiet) {
         if (!(
           error instanceof ProfileSelectionError ||
           error instanceof DestinationProfileConflictError

@@ -108,10 +108,8 @@ const runCli = async (
         ...(quiet ? ['--quiet'] : []),
         ...(profile ? ['--profile', profile] : []),
         ...(region ? ['--region', region] : []),
-        '--serialNumber',
-        serialNumber,
-        '--code',
-        code,
+        ...(serialNumber ? ['--serialNumber', serialNumber] : []),
+        ...(code ? ['--code', code] : []),
       ],
       {
         cwd: directory,
@@ -238,6 +236,59 @@ describe('aws-mfa', () => {
     )
     expect(result.stdout).not.toContain('Select a profile')
     expect(result.stsCalled).toBe(false)
+  })
+
+  test.each([
+    { flags: '--profile', options: { profile: '' } },
+    { flags: '--code', options: { code: '', quiet: true } },
+    {
+      flags: '--region, --serialNumber, --code',
+      options: {
+        region: '',
+        serialNumber: '',
+        code: '',
+        initialConfig: '[profile example]\noutput = table\n',
+      },
+    },
+  ])(
+    '対話端末がない場合は $flags を案内して終了する',
+    async ({ flags, options }) => {
+      // 実行
+      const result = await runCli(join(buildDirectory, 'cli.mjs'), options)
+      // 検証
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(`Specify ${flags}.`)
+      expect(result.stsCalled || result.settingsWritten).toBe(false)
+      expect(result.savedConfig).toBe(options.initialConfig ?? originalConfig)
+      expect(result.savedCredentials).toBe(originalCredentials)
+    },
+  )
+
+  test('必要な値がそろっていれば、対話端末がなくても保存される', async () => {
+    // 準備
+    const initialConfig = originalConfig.replace(
+      'output = table',
+      `output = table\nmfa_serial = ${mfaOptions.serialNumber}`,
+    )
+    // 実行
+    const result = await runCli(join(buildDirectory, 'cli.mjs'), {
+      initialConfig,
+      region: '',
+      serialNumber: '',
+    })
+    // 検証
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stsMfaArgs).toBe(
+      JSON.stringify([mfaOptions.serialNumber, mfaOptions.code]),
+    )
+    expect(result.savedConfig).toBe(
+      initialConfig
+        .replace('region = us-west-2', 'region = ap-northeast-3')
+        .replace('output = text', 'output = json'),
+    )
+    expect(result.savedCredentials).toContain(
+      `aws_session_token = ${credentials.SessionToken}`,
+    )
   })
 
   test.each([

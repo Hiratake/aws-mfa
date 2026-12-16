@@ -24,6 +24,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../utils/aws-cli', () => ({ exec: mocks.exec }))
 vi.mock('consola', () => ({ consola: { prompt: mocks.prompt } }))
+vi.mock('node:tty', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:tty')>()),
+  isatty: () => true,
+}))
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   rename: mocks.rename,
