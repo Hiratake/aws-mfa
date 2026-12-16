@@ -43,6 +43,12 @@ export const fingerprint = (contents: Buffer | undefined) =>
 /** 設定・認証情報のどちらからでも同じ更新を見つける */
 const referencePath = (file: string) => `${file}.aws-mfa.recovery`
 
+/** ジャーナル公開前の作業ディレクトリを対象ファイルから見つける */
+const stagingPath = (file: string) => `${file}.aws-mfa.staging`
+
+export const hasStagingRegistration = async (file: string) =>
+  (await ifPresent(() => lstat(stagingPath(file)))) !== undefined
+
 /** 復旧記録がない通常の起動では、ロック用ファイルを作成しない */
 export const hasJournalReference = async (file: string) =>
   (await ifPresent(() => lstat(referencePath(file)))) !== undefined
@@ -58,14 +64,17 @@ const invalidJournal = () =>
   new ProfileRestoreError('Invalid AWS profile recovery journal.')
 
 /** ファイルに書かれた値は形式を確認してから使用する */
-const parse = (contents: Buffer): Record<string, unknown> => {
+const parse = (
+  contents: Buffer,
+  invalid = invalidJournal,
+): Record<string, unknown> => {
   let value: unknown
   try {
     value = JSON.parse(contents.toString())
   } catch {
-    throw invalidJournal()
+    throw invalid()
   }
-  if (!value || typeof value !== 'object') throw invalidJournal()
+  if (!value || typeof value !== 'object') throw invalid()
   return value as Record<string, unknown>
 }
 
@@ -81,6 +90,46 @@ const isStagedProfile = (value: unknown): value is StagedProfile => {
     directory === join(dirname(file), basename(directory)) &&
     /^\.aws-mfa-[A-Za-z0-9]{6}$/.test(basename(directory))
   )
+}
+
+/** 認証情報のコピーを作る前に、同じファイルシステム上で登録を確定する */
+export const registerStagedProfile = async (profile: StagedProfile) => {
+  const pending = join(profile.directory, 'staging')
+  await writeFile(pending, JSON.stringify(profile), { mode: 0o600, flag: 'wx' })
+  await rename(pending, stagingPath(profile.file))
+}
+
+/** 対象ファイルのロック下で登録内容を確認する */
+const readStagingRegistration = async (file: string) => {
+  const invalid = () =>
+    new ProfileRestoreError('Invalid AWS profile staging registration.')
+  const path = stagingPath(file)
+  const info = await ifPresent(() => lstat(path))
+  if (!info) return
+  if (!info.isFile()) throw invalid()
+  const profile = parse(await readFile(path), invalid)
+  if (!isStagedProfile(profile) || profile.file !== file) throw invalid()
+  return profile
+}
+
+/** 作業ディレクトリを削除してから対応する登録を外す */
+export const discardStagedProfile = async ({
+  file,
+  directory,
+}: StagedProfile) => {
+  const registration = await readStagingRegistration(file)
+  const info = await ifPresent(() => lstat(directory))
+  if (info && !info.isDirectory())
+    throw new ProfileRestoreError('Invalid AWS profile staging directory.')
+  await rm(directory, { recursive: true, force: true })
+  if (registration?.directory === directory) await unlink(stagingPath(file))
+}
+
+/** ロック取得後、復旧ジャーナルから参照されない作業用コピーを回収する */
+export const recoverStagedProfile = async (file: string) => {
+  const registration = await readStagingRegistration(file)
+  if (registration && !(await readJournalReference(file)))
+    await discardStagedProfile(registration)
 }
 
 /** 対象ファイルに対応する復旧記録への参照を読み取る */
@@ -230,5 +279,7 @@ export const finishJournal = async (journal: ProfileJournal) => {
       await rm(join(directory, name), { force: true })
     await ifPresent(() => rmdir(directory))
     if (matchesReference(reference, journal)) await unlink(referencePath(file))
+    if ((await readStagingRegistration(file))?.directory === directory)
+      await unlink(stagingPath(file))
   }
 }
