@@ -13,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { updateCredentials } from '../credentials'
@@ -194,6 +194,65 @@ region = us-east-1
     expect(await readFile(configFile, 'utf8')).toBe(externalConfig)
   })
 
+  test.each([
+    { state: '設定が元に戻る', missing: false, external: false },
+    {
+      state: '元から存在しない設定が削除される',
+      missing: true,
+      external: false,
+    },
+    {
+      state: '外部で変更された設定が保持される',
+      missing: false,
+      external: true,
+    },
+  ])(
+    '認証情報の置き換え前に競合すると、$state',
+    async ({ missing, external }) => {
+      // 準備
+      const config = join(directory, 'config')
+      const before = '[profile existing]\noutput = text\n'
+      const outside = '[profile other]\noutput = table\n'
+      if (!missing) await writeFile(config, before)
+      const externalCredentials = original + '# external update\n'
+      const { rename } =
+        await vi.importActual<typeof import('node:fs/promises')>(
+          'node:fs/promises',
+        )
+      mocks.rename.mockImplementation(async (from, to) => {
+        await rename(from, to)
+        if (to !== config || basename(String(from)) !== 'profile') return
+        await writeFile(credentialsFile, externalCredentials)
+        if (external) await writeFile(config, outside)
+      })
+
+      // 実行・検証
+      await expect(
+        updateCredentials(async (env) => {
+          assert(env.AWS_CONFIG_FILE && env.AWS_SHARED_CREDENTIALS_FILE)
+          await writeFile(
+            env.AWS_CONFIG_FILE,
+            '[profile existing]\noutput = json\n',
+          )
+          await appendFile(env.AWS_SHARED_CREDENTIALS_FILE, '# staged update\n')
+        }),
+      ).rejects.toThrow(
+        external
+          ? 'The recovery journal was retained.'
+          : 'AWS credentials file was modified before replacement.',
+      )
+      expect(await readFile(credentialsFile, 'utf8')).toBe(externalCredentials)
+      if (missing)
+        await expect(stat(config)).rejects.toHaveProperty('code', 'ENOENT')
+      else
+        expect(await readFile(config, 'utf8')).toBe(external ? outside : before)
+      const references = (await readdir(directory)).filter((file) =>
+        file.endsWith('.aws-mfa.recovery'),
+      )
+      expect(references).toHaveLength(external ? 2 : 0)
+    },
+  )
+
   test('同じファイルを同時に更新すると、両方の変更が保持される', async () => {
     // 準備
     const profiles = [
@@ -354,9 +413,17 @@ region = us-east-1
       expected: '設定側だけを指定しても、元の組み合わせで復旧される',
       shared: 'config',
     },
+    {
+      expected: '競合の記録直後に強制終了すると、次回起動で設定が復元される',
+      rollback: 'before',
+    },
+    {
+      expected: '設定の復元直後に強制終了すると、次回起動で復旧記録が片付く',
+      rollback: 'after',
+    },
   ])(
     '$expected',
-    async ({ publishing, committed, missing, external, shared }) => {
+    async ({ publishing, committed, missing, external, shared, rollback }) => {
       // 準備
       const config = join(directory, 'config')
       const before = '[profile existing]\noutput = text\n'
@@ -364,6 +431,7 @@ region = us-east-1
       const externalConfig = '[profile other]\nregion = us-east-1\n'
       const updated =
         original + '[example-mfa]\naws_access_key_id = example-new-key\n'
+      const externalCredentials = original + '# external update\n'
       if (!missing) await writeFile(config, before, { mode: 0o640 })
       const mode = missing ? undefined : (await stat(config)).mode
       const module = new URL('../credentials.ts', import.meta.url).href
@@ -385,10 +453,19 @@ region = us-east-1
           `
       import fs from 'node:fs/promises'
       import { syncBuiltinESMExports } from 'node:module'
+      import { basename } from 'node:path'
       const rename = fs.rename
+      const [stopAt, rollback] = process.argv.slice(1)
+      let configApplied = false
       fs.rename = async (from, to) => {
         await rename(from, to)
-        if (to === process.argv[1]) {
+        if (rollback && to === stopAt && basename(from) === 'profile') {
+          await fs.writeFile(process.env.AWS_SHARED_CREDENTIALS_FILE, ${JSON.stringify(externalCredentials)})
+          configApplied = true
+        }
+        if ((!rollback && to === stopAt) || (configApplied && (
+          rollback === 'before' ? basename(to) === 'journal' : basename(from) === 'original'
+        ))) {
           process.send('renamed')
           await new Promise((resolve) => process.once('message', resolve))
         }
@@ -401,6 +478,7 @@ region = us-east-1
       })
     `,
           stopAt,
+          rollback ?? '',
         ],
         {
           env,
@@ -409,9 +487,11 @@ region = us-east-1
       )
       try {
         expect(await receiveMessage(writer)).toBe('renamed')
-        expect(await readFile(config, 'utf8')).toBe(publishing ? before : after)
+        expect(await readFile(config, 'utf8')).toBe(
+          publishing || rollback === 'after' ? before : after,
+        )
         expect(await readFile(credentialsFile, 'utf8')).toBe(
-          committed ? updated : original,
+          rollback ? externalCredentials : committed ? updated : original,
         )
       } finally {
         if (writer.exitCode === null && writer.signalCode === null) {
@@ -463,7 +543,7 @@ region = us-east-1
           : 'recovered',
       )
       expect(await readFile(credentialsFile, 'utf8')).toBe(
-        committed ? updated : original,
+        rollback ? externalCredentials : committed ? updated : original,
       )
       if (missing) {
         await expect(stat(config)).rejects.toHaveProperty('code', 'ENOENT')

@@ -26,6 +26,7 @@ import {
   publishJournal,
   readJournalReference,
   readProfileFile,
+  recordConfigRollback,
   recoverJournal,
   recoverStagedProfile,
   registerStagedProfile,
@@ -190,11 +191,15 @@ export const recoverProfileFiles = async () => {
   }
 }
 
+/** 置き換え先に外部からの変更を検出した場合のエラー */
+class ProfileFileChangedError extends Error {}
+
 type StagedFile = {
   file: string
   directory: string
   path: string
   retainForRecovery: boolean
+  isUnchanged: () => Promise<boolean>
   prepare: () => Promise<{
     original: Buffer | undefined
     before: string | null
@@ -214,6 +219,18 @@ const withStagedFile = async (
   try {
     const original = await readProfileFile(file)
     if (original) await access(file, constants.W_OK)
+    const originalMode = original ? (await stat(file)).mode & 0o777 : null
+    const isUnchanged = async () => {
+      const info = await lstat(file).catch((error: unknown) => {
+        if (!hasCode(error, 'ENOENT')) throw error
+      })
+      if (!original) return info === undefined
+      return (
+        info?.isFile() === true &&
+        (info.mode & 0o777) === originalMode &&
+        (await readProfileFile(file))?.equals(original) === true
+      )
+    }
     const path = join(directory, 'profile')
     await registerStagedProfile({ file, directory })
     await writeFile(path, original ?? '', { mode: 0o600, flag: 'wx' })
@@ -222,14 +239,13 @@ const withStagedFile = async (
       directory,
       path,
       retainForRecovery: false,
+      isUnchanged,
       prepare: async () => {
         const contents = await readFile(path)
-        const current = await readProfileFile(file)
-        if (original ? !current?.equals(original) : current !== undefined) {
-          throw new Error('AWS profile file was modified.')
+        if (!(await isUnchanged())) {
+          throw new ProfileFileChangedError('AWS profile file was modified.')
         }
-        const mode =
-          preserveMode && original ? (await stat(file)).mode & 0o777 : null
+        const mode = preserveMode ? originalMode : null
         if (mode !== null) await chmod(path, mode)
         return {
           original,
@@ -248,6 +264,13 @@ const withStagedFile = async (
   }
 }
 
+/** ジャーナルが不要な反映も、直前に置き換え先を確認する */
+const replaceStagedFile = async (staged: StagedFile) => {
+  if (!(await staged.isUnchanged()))
+    throw new ProfileFileChangedError('AWS profile file was modified.')
+  await rename(staged.path, staged.file)
+}
+
 /** 両方を更新する場合だけジャーナルを使い、設定から順に反映する */
 const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
   const configChange = await config.prepare()
@@ -255,11 +278,11 @@ const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
     config === credentials ? configChange : await credentials.prepare()
   if (config === credentials || configChange.before === configChange.after) {
     if (credentialsChange.before !== credentialsChange.after)
-      await rename(credentials.path, credentials.file)
+      await replaceStagedFile(credentials)
     return
   }
   if (credentialsChange.before === credentialsChange.after) {
-    await rename(config.path, config.file)
+    await replaceStagedFile(config)
     return
   }
 
@@ -272,22 +295,34 @@ const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
     config: { file: config.file, directory: config.directory },
     credentials: { file: credentials.file, directory: credentials.directory },
   }
+  const changes = {
+    config: { before: configChange.before, after: configChange.after },
+    credentials: {
+      before: credentialsChange.before,
+      after: credentialsChange.after,
+    },
+    configMode: configChange.mode,
+    configModeAfter: (await stat(config.path)).mode & 0o777,
+  }
   config.retainForRecovery = true
   credentials.retainForRecovery = true
+  let configReplaced = false
   try {
-    await publishJournal(journal, {
-      config: { before: configChange.before, after: configChange.after },
-      credentials: {
-        before: credentialsChange.before,
-        after: credentialsChange.after,
-      },
-      configMode: configChange.mode,
-    })
-    await rename(config.path, config.file)
+    await publishJournal(journal, changes)
+    await replaceStagedFile(config)
+    configReplaced = true
+    if (!(await credentials.isUnchanged())) {
+      await recordConfigRollback(journal, changes)
+      throw new ProfileFileChangedError(
+        'AWS credentials file was modified before replacement.',
+      )
+    }
     await rename(credentials.path, credentials.file)
   } catch (error) {
+    if (error instanceof ProfileRestoreError) throw error
     try {
-      await recoverJournal(journal)
+      if (configReplaced) await recoverJournal(journal)
+      else await finishJournal(journal)
     } catch (restoreError) {
       if (restoreError instanceof ProfileRestoreError) throw restoreError
       throw new ProfileRestoreError(
@@ -346,7 +381,8 @@ export const updateCredentials = async (
     if (
       error instanceof ProfileLockError ||
       error instanceof ProfileRestoreError ||
-      error instanceof DestinationProfileConflictError
+      error instanceof DestinationProfileConflictError ||
+      error instanceof ProfileFileChangedError
     )
       throw error
     throw new Error('Failed to save temporary credentials.', { cause: error })
