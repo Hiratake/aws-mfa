@@ -31,6 +31,14 @@ npm install -g @hiratake/aws-mfa
 
 元のプロファイルにリージョンや MFA デバイスのシリアル番号（`mfa_serial`）が未設定で、対話で入力した場合は、その値が元のプロファイルにも保存されます。
 
+### MFA コードの入力
+
+`--code` で渡した値は `aws-mfa` 自体の起動引数に含まれます。MFA コードを起動引数に載せたくない場合は、対話端末で `--code` を省略して実行し、入力を求められたらコードを入力してください。
+
+```sh
+aws-mfa --profile your-profile
+```
+
 ### リージョンの指定
 
 `aws-mfa --profile your-profile --region ap-northeast-1` のように `--region` を明示すると、AWS STS の呼び出しにそのリージョンを指定し、作成される `your-profile-mfa` にも同じリージョンを保存します。ライブラリの `mfa()` に渡す `region` も同じように動作します。
