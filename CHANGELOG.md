@@ -5,6 +5,24 @@
 
 * **deps:** update all non-major dependencies ([#92](https://github.com/Hiratake/aws-mfa/issues/92)) ([abdc011](https://github.com/Hiratake/aws-mfa/commit/abdc01104245067ca462a0e5faaa333256ecdfe2))
 
+## [2.0.2](https://github.com/Hiratake/aws-mfa/compare/v2.0.1...v2.0.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* プロファイル候補がない場合と選択キャンセル時の終了を改善する ([#159](https://github.com/Hiratake/aws-mfa/issues/159)) ([5097c71](https://github.com/Hiratake/aws-mfa/commit/5097c71e494c629f010ce76c10aa63d7667709c7))
+* 一時ファイル経由で MFA コードを STS に渡す ([#167](https://github.com/Hiratake/aws-mfa/issues/167)) ([3050d0a](https://github.com/Hiratake/aws-mfa/commit/3050d0a34cea6016dff0fa6f86c72be7c10a4a06))
+* 一時認証情報を子プロセスの引数に渡さず保存する ([#156](https://github.com/Hiratake/aws-mfa/issues/156)) ([89caf89](https://github.com/Hiratake/aws-mfa/commit/89caf8951704dbac0ea8934132af39a857fc2a76))
+* 保存先プロファイルの認証方式の衝突を検出する ([#170](https://github.com/Hiratake/aws-mfa/issues/170)) ([7be5cfe](https://github.com/Hiratake/aws-mfa/commit/7be5cfe461e3a213b6fce6389f41441f2ecaf182))
+* 保存後の復旧記録の片付けに失敗しても成功を返す ([#176](https://github.com/Hiratake/aws-mfa/issues/176)) ([97d0b47](https://github.com/Hiratake/aws-mfa/commit/97d0b47939e63238d547243ca6b21713ec4b3d3e))
+* 元プロファイルの設定を STS 呼び出し前にまとめて保存する ([#165](https://github.com/Hiratake/aws-mfa/issues/165)) ([c56dfc4](https://github.com/Hiratake/aws-mfa/commit/c56dfc40889cb3f21d8b5b689032026d989869c7))
+* 入力経路ごとの MFA コードとシリアル番号の検証を統一する ([#164](https://github.com/Hiratake/aws-mfa/issues/164)) ([e348e72](https://github.com/Hiratake/aws-mfa/commit/e348e7290bbd3ef26d1440498fa0809786f3a62a))
+* 対話端末がない場合に必要な入力を案内する ([#171](https://github.com/Hiratake/aws-mfa/issues/171)) ([22886de](https://github.com/Hiratake/aws-mfa/commit/22886deb6c524a3a5fff4570d00446d3c0179202))
+* 強制終了で中断した AWS プロファイルの保存を復旧する ([#160](https://github.com/Hiratake/aws-mfa/issues/160)) ([d408ab2](https://github.com/Hiratake/aws-mfa/commit/d408ab2f63b788c07cc4f312b3bc1d10ec8f0ee5))
+* 強制終了で残ったプロファイルの作業用コピーを回収する ([#166](https://github.com/Hiratake/aws-mfa/issues/166)) ([313123c](https://github.com/Hiratake/aws-mfa/commit/313123cf1a1332e7553f777f2ab6f0e7e7aac634))
+* 強制終了後に MFA コードの一時ファイルを安全に回収する ([#173](https://github.com/Hiratake/aws-mfa/issues/173)) ([0c6d1ca](https://github.com/Hiratake/aws-mfa/commit/0c6d1ca7569589fbbf3b9928da5bc2cebfb4b488))
+* 認証情報の置き換え前に競合を検出し設定を復元する ([#175](https://github.com/Hiratake/aws-mfa/issues/175)) ([ff0e9de](https://github.com/Hiratake/aws-mfa/commit/ff0e9dee2a09270903bad47822f986b20481b204))
+
 ## [2.0.1](https://github.com/Hiratake/aws-mfa/compare/v2.0.0...v2.0.1) (2026-12-12)
 
 
