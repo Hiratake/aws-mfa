@@ -16,16 +16,19 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { updateCredentials } from '../credentials'
+import { recoverProfileFiles, updateCredentials } from '../credentials'
 
 const mocks = vi.hoisted(() => ({
   /** 認証情報ファイルの置き換えだけを失敗させるためのモック */
   rename: vi.fn<typeof import('node:fs/promises').rename>(),
+  /** 復旧記録の片付けを中断するためのモック */
+  rm: vi.fn<typeof import('node:fs/promises').rm>(),
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   rename: mocks.rename,
+  rm: mocks.rm,
 }))
 
 /** 更新前の架空の認証情報 */
@@ -58,6 +61,7 @@ describe('updateCredentials', () => {
         'node:fs/promises',
       )
     mocks.rename.mockImplementation(fs.rename)
+    mocks.rm.mockImplementation(fs.rm)
     directory = await realpath(
       await mkdtemp(join(tmpdir(), 'aws-mfa-credentials-')),
     )
@@ -70,6 +74,93 @@ describe('updateCredentials', () => {
   afterEach(async () => {
     vi.unstubAllEnvs()
     await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  })
+
+  test('保存後の片付けが中断しても、外部変更を保持して回収を再試行できる', async () => {
+    // 準備
+    const config = join(directory, 'config')
+    const savedConfig = '[profile example-mfa]\noutput = json\n'
+    const savedCredentials = original + '# saved\n'
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>(
+        'node:fs/promises',
+      )
+    let blocked = 'journal'
+    mocks.rm.mockImplementation(async (path, options) => {
+      if (basename(String(path)) === blocked) throw new Error('Cleanup failed.')
+      await fs.rm(path, options)
+    })
+
+    // 実行・検証
+    await expect(
+      updateCredentials(async (env) => {
+        assert(env.AWS_CONFIG_FILE && env.AWS_SHARED_CREDENTIALS_FILE)
+        await writeFile(env.AWS_CONFIG_FILE, savedConfig)
+        await writeFile(env.AWS_SHARED_CREDENTIALS_FILE, savedCredentials)
+      }),
+    ).resolves.toBe(true)
+    expect(await readFile(config, 'utf8')).toBe(savedConfig)
+    expect(await readFile(credentialsFile, 'utf8')).toBe(savedCredentials)
+
+    const externalConfig = savedConfig + '# external edit\n'
+    await writeFile(config, externalConfig)
+    // 認証情報が更新前と同じ内容に戻っても、設定の復元は行わない。
+    await writeFile(credentialsFile, original)
+    blocked = 'original'
+    await expect(recoverProfileFiles()).rejects.toThrow(
+      'Failed to recover AWS profile files.',
+    )
+    expect(await readFile(config, 'utf8')).toBe(externalConfig)
+    expect(await readFile(credentialsFile, 'utf8')).toBe(original)
+    expect(await readdir(directory)).toContain('config.aws-mfa.recovery')
+
+    blocked = ''
+    await expect(recoverProfileFiles()).resolves.toBeUndefined()
+    expect(await readdir(directory)).not.toContain('config.aws-mfa.recovery')
+    expect(await readdir(directory)).not.toContain(
+      'credentials.aws-mfa.recovery',
+    )
+    expect(await readdir(directory)).not.toContain(
+      'credentials.aws-mfa.staging',
+    )
+    expect(await readFile(config, 'utf8')).toBe(externalConfig)
+    expect(await readFile(credentialsFile, 'utf8')).toBe(original)
+  })
+
+  test('保存完了を記録できなくても、反映済みのファイルを保持して回収される', async () => {
+    // 準備
+    const config = join(directory, 'config')
+    const { rename } =
+      await vi.importActual<typeof import('node:fs/promises')>(
+        'node:fs/promises',
+      )
+    let journalWrites = 0
+    mocks.rename.mockImplementation(async (from, to) => {
+      if (basename(String(to)) === 'journal' && ++journalWrites === 2)
+        throw new Error('Failed to record completion.')
+      await rename(from, to)
+    })
+
+    // 実行・検証
+    await expect(
+      updateCredentials(async (env) => {
+        assert(env.AWS_CONFIG_FILE && env.AWS_SHARED_CREDENTIALS_FILE)
+        await writeFile(
+          env.AWS_CONFIG_FILE,
+          '[profile example-mfa]\noutput = json\n',
+        )
+        await appendFile(env.AWS_SHARED_CREDENTIALS_FILE, '# saved\n')
+      }),
+    ).resolves.toBe(true)
+    await expect(recoverProfileFiles()).resolves.toBeUndefined()
+    expect(await readFile(config, 'utf8')).toBe(
+      '[profile example-mfa]\noutput = json\n',
+    )
+    expect(await readFile(credentialsFile, 'utf8')).toBe(original + '# saved\n')
+    await expect(stat(`${config}.aws-mfa.recovery`)).rejects.toHaveProperty(
+      'code',
+      'ENOENT',
+    )
   })
 
   test('置き換えに失敗すると、元のファイルが保持されて再試行できる', async () => {

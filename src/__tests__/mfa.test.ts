@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   /** 作業用の認証情報ファイルを使う更新処理をモックする */
   updateCredentials:
     vi.fn<
-      (update: (env: NodeJS.ProcessEnv) => Promise<void>) => Promise<void>
+      (update: (env: NodeJS.ProcessEnv) => Promise<void>) => Promise<boolean>
     >(),
   /** 作業用の設定ファイルを使う更新処理をモックする */
   updateProfileConfig:
@@ -64,9 +64,10 @@ describe('mfa', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.checkProfileFilesReadable.mockResolvedValue(undefined)
-    mocks.updateCredentials.mockImplementation((update) =>
-      update({ AWS_SHARED_CREDENTIALS_FILE: 'staged-credentials' }),
-    )
+    mocks.updateCredentials.mockImplementation(async (update) => {
+      await update({ AWS_SHARED_CREDENTIALS_FILE: 'staged-credentials' })
+      return false
+    })
     mocks.updateProfileConfig.mockImplementation((update) =>
       update({ AWS_CONFIG_FILE: 'staged-config' }),
     )

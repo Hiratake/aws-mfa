@@ -27,6 +27,7 @@ import {
   readJournalReference,
   readProfileFile,
   recordConfigRollback,
+  recordJournalCommit,
   recoverJournal,
   recoverStagedProfile,
   registerStagedProfile,
@@ -279,11 +280,11 @@ const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
   if (config === credentials || configChange.before === configChange.after) {
     if (credentialsChange.before !== credentialsChange.after)
       await replaceStagedFile(credentials)
-    return
+    return false
   }
   if (credentialsChange.before === credentialsChange.after) {
     await replaceStagedFile(config)
-    return
+    return false
   }
 
   if (configChange.original)
@@ -332,7 +333,14 @@ const commitProfiles = async (config: StagedFile, credentials: StagedFile) => {
     }
     throw error
   }
-  await finishJournal(journal)
+  try {
+    await recordJournalCommit(journal, changes)
+    await finishJournal(journal)
+    return false
+  } catch {
+    // 両ファイルの反映は完了しているので、残った記録から次回起動時に再試行する。
+    return true
+  }
 }
 
 /** 設定ファイルの作業用コピーに対する書き込みを一度の置き換えで反映する */
@@ -363,6 +371,7 @@ export const updateCredentials = async (
     const paths = profilePaths()
     const file = await resolveFile(paths.credentials)
     const config = await resolveFile(paths.config)
+    let cleanupDeferred = false
     await withRecoveredProfiles([file, config], () =>
       withStagedFile(file, async (credentials) => {
         const saveFiles = async (settings: StagedFile) => {
@@ -371,12 +380,13 @@ export const updateCredentials = async (
             AWS_SHARED_CREDENTIALS_FILE: credentials.path,
             AWS_CONFIG_FILE: settings.path,
           })
-          await commitProfiles(settings, credentials)
+          cleanupDeferred = await commitProfiles(settings, credentials)
         }
         if (file !== config) await withStagedFile(config, saveFiles, true)
         else await saveFiles(credentials)
       }),
     )
+    return cleanupDeferred
   } catch (error) {
     if (
       error instanceof ProfileLockError ||
