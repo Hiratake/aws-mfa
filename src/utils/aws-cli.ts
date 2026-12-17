@@ -28,28 +28,34 @@ export const exec = async (
     args[1] === 'get'
       ? `aws configure get ${args[2]}`
       : `aws ${args[0]} ${args[1]}`
-  const { stdout, stderr } = await execFileAsync('aws', args, { env }).catch(
-    (error: unknown) => {
-      /** 秘密値を含まない終了コード */
-      const details = typeof error === 'object' && error ? error : {}
-      const code = 'code' in details ? details.code : undefined
-      if (
-        args[1] === 'get' &&
-        code === 1 &&
-        'stdout' in details &&
-        details.stdout === '' &&
-        'stderr' in details &&
-        details.stderr === ''
-      ) {
-        return { stdout: '', stderr: '' }
-      }
-      if (code === 'ENOENT') {
-        throw new Error('AWS CLI executable not found.')
-      }
-      const status = typeof code === 'number' ? ` (exit code ${code})` : ''
-      throw new Error(`${operation} failed${status}.`)
-    },
-  )
+  const command = execFileAsync('aws', args, { env })
+  // 実行エラーが先に通知されても、STS がコードファイルを使い終えるまで待つ
+  if (args[0] === 'sts') {
+    const closed = new Promise((resolve) =>
+      command.child.once('close', resolve),
+    )
+    await Promise.allSettled([command, closed])
+  }
+  const { stdout, stderr } = await command.catch((error: unknown) => {
+    /** 秘密値を含まない終了コード */
+    const details = typeof error === 'object' && error ? error : {}
+    const code = 'code' in details ? details.code : undefined
+    if (
+      args[1] === 'get' &&
+      code === 1 &&
+      'stdout' in details &&
+      details.stdout === '' &&
+      'stderr' in details &&
+      details.stderr === ''
+    ) {
+      return { stdout: '', stderr: '' }
+    }
+    if (code === 'ENOENT') {
+      throw new Error('AWS CLI executable not found.')
+    }
+    const status = typeof code === 'number' ? ` (exit code ${code})` : ''
+    throw new Error(`${operation} failed${status}.`)
+  })
   if (stderr && !allowStderr) {
     throw new Error(`${operation} reported an error.`)
   }

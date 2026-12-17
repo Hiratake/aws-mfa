@@ -74,7 +74,7 @@ export const checkProfileFilesReadable = async () => {
 
 /** 保存ロックの競合を他の保存エラーから区別する */
 class ProfileLockError extends Error {}
-class ProfileLockBusyError extends ProfileLockError {}
+export class ProfileLockBusyError extends ProfileLockError {}
 
 /** 専用ファイル上の SQLite 排他トランザクションで OS のロックを取得する */
 const acquireLock = async (lock: DatabaseSync, timeout: number) => {
@@ -103,9 +103,9 @@ const acquireLock = async (lock: DatabaseSync, timeout: number) => {
 }
 
 /** ロック用ファイルは同じパスを使い続け、接続を閉じてロックを解放する */
-const withProfileLock = async (
+export const withProfileLock = async <T>(
   file: string,
-  update: () => Promise<void>,
+  update: () => Promise<T>,
   timeout = 3000,
 ) => {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
@@ -123,7 +123,7 @@ const withProfileLock = async (
   const lock = new DatabaseSync(path, { timeout: 0 })
   try {
     await acquireLock(lock, timeout)
-    await update()
+    return await update()
   } finally {
     lock.close()
   }
