@@ -1,8 +1,5 @@
 import type { MFAOptions, MFAReturn } from './types'
 import { consola } from 'consola'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { isatty } from 'node:tty'
 import { exec } from './utils/aws-cli'
 import {
@@ -13,6 +10,7 @@ import {
   updateProfileConfig,
 } from './utils/credentials'
 import { writeProfileCredentials } from './utils/credentials-file'
+import { recoverMfaCodeFiles, withMfaCodeFile } from './utils/mfa-code-file'
 
 /** プロファイル選択に伴う想定内の終了を表す */
 export class ProfileSelectionError extends Error {}
@@ -28,6 +26,7 @@ export class InteractiveInputRequiredError extends Error {
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   await recoverProfileFiles()
+  await recoverMfaCodeFiles()
   /** 設定済みプロファイルリスト */
   const profiles = (await getProfiles()).filter(
     (profile) => !profile.endsWith('-mfa'),
@@ -260,21 +259,6 @@ const promptForProfileSetting = async (
   if (typeof input !== 'string' || !input.trim())
     throw new Error('Invalid region.')
   return input
-}
-
-/** AWS CLI が読み込む MFA コードのファイルを呼び出し中だけ保持する */
-const withMfaCodeFile = async (
-  code: string,
-  run: (file: string) => Promise<string>,
-) => {
-  const directory = await mkdtemp(resolve(tmpdir(), 'aws-mfa-code-'))
-  try {
-    const file = join(directory, 'token')
-    await writeFile(file, code, { mode: 0o600, flag: 'wx' })
-    return await run(file)
-  } finally {
-    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
-  }
 }
 
 /**

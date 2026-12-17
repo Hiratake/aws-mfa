@@ -33,7 +33,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../utils/aws-cli', () => ({ exec: mocks.exec }))
-vi.mock('../utils/credentials', () => ({
+vi.mock('../utils/credentials', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/credentials')>()),
   checkProfileFilesReadable: mocks.checkProfileFilesReadable,
   recoverProfileFiles: mocks.recoverProfileFiles,
   updateCredentials: mocks.updateCredentials,
