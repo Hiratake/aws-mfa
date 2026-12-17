@@ -4,7 +4,7 @@ import { consola } from 'consola'
 import { description, name, version } from '../package.json'
 import {
   InteractiveInputRequiredError,
-  mfa,
+  mfaWithCleanupStatus,
   ProfileSelectionError,
 } from './mfa'
 import { DestinationProfileConflictError } from './utils/credentials'
@@ -50,7 +50,7 @@ const main = defineCommand({
       consola.start('Starting multi-factor authentication...')
     }
 
-    const result = await mfa({
+    const result = await mfaWithCleanupStatus({
       profile: args.profile,
       region: args.region,
       serialNumber: args.serialNumber,
@@ -75,6 +75,11 @@ const main = defineCommand({
         `Profile: ${result.profile}\nExpiration: ${result.expiration}`,
       )
       consola.success('Authentication successful.')
+      if (result.cleanupDeferred) {
+        consola.warn(
+          'AWS profile recovery file cleanup was deferred until the next run.',
+        )
+      }
     }
   },
 })

@@ -25,6 +25,12 @@ export class InteractiveInputRequiredError extends Error {
 }
 
 export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
+  const { profile, expiration } = await mfaWithCleanupStatus(options)
+  return { profile, expiration }
+}
+
+/** CLI には保存後の片付けを延期したかどうかも返す */
+export const mfaWithCleanupStatus = async (options: MFAOptions) => {
   await recoverProfileFiles()
   await recoverMfaCodeFiles()
   /** 設定済みプロファイルリスト */
@@ -118,7 +124,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
   /** AWS STS による一時的な認証情報 */
   const token = await getToken(profile, serialNumber, code, requestedRegion)
 
-  await updateCredentials(async (env) => {
+  const cleanupDeferred = await updateCredentials(async (env) => {
     await checkDestinationProfile(mfaProfile, env)
     const file = env.AWS_SHARED_CREDENTIALS_FILE
     if (!file) throw new Error('Missing staged credentials file.')
@@ -138,7 +144,7 @@ export const mfa = async (options: MFAOptions): Promise<MFAReturn> => {
     }
   })
 
-  return { profile: mfaProfile, expiration: token.Expiration }
+  return { profile: mfaProfile, expiration: token.Expiration, cleanupDeferred }
 }
 
 /** AWS CLI が参照する設定と認証情報からプロファイル名を取得する */

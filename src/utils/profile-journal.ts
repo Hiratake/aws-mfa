@@ -24,6 +24,7 @@ type Changes = {
   configMode: number | null
   configModeAfter?: number
   rollbackConfig?: true
+  committed?: true
 }
 
 /** ファイル未作成とその他のエラーを区別する */
@@ -185,6 +186,12 @@ const writeJournal = async (journal: ProfileJournal, changes: Changes) => {
   await rename(pending, journalPath(journal))
 }
 
+/** 両ファイルの反映後は、次回起動時も回収だけを行う */
+export const recordJournalCommit = (
+  journal: ProfileJournal,
+  changes: Changes,
+) => writeJournal(journal, { ...changes, committed: true })
+
 /** 認証情報の置き換え前に中止したことを、設定を戻す前に確定する */
 export const recordConfigRollback = async (
   journal: ProfileJournal,
@@ -239,17 +246,21 @@ export const recoverJournal = async (journal: ProfileJournal) => {
       configMode,
       configModeAfter,
       rollbackConfig,
+      committed,
     } = parse(contents)
     if (
       !isChange(configChange) ||
       !isChange(credentialsChange) ||
       (configModeAfter !== undefined && !isFileMode(configModeAfter)) ||
       (rollbackConfig !== undefined && rollbackConfig !== true) ||
+      (committed !== undefined && (committed !== true || rollbackConfig)) ||
       (configChange.before === null
         ? configMode !== null
         : !isFileMode(configMode))
     )
       throw invalidJournal()
+
+    if (committed) return finishJournal(journal)
 
     const currentConfig = fingerprint(await readProfileFile(config.file))
     const currentCredentials = rollbackConfig

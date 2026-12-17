@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'tsdown'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { credentials, mfaOptions } from './fixtures/mfa'
@@ -65,7 +65,7 @@ const runCli = async (
     initialCredentials = originalCredentials,
     initialConfig = originalConfig,
   }: {
-    failure?: 'sts' | 'save' | 'destination-read'
+    failure?: 'sts' | 'save' | 'destination-read' | 'cleanup'
     quiet?: boolean
     profile?: string
     availableProfiles?: string
@@ -100,10 +100,31 @@ const runCli = async (
       writeFileSync(join(directory, 'aws'), fakeAws, { mode: 0o755 })
     }
 
+    const preload = join(directory, 'cleanup-failure.mjs')
+    if (failure === 'cleanup') {
+      writeFileSync(
+        preload,
+        `
+        import fs from 'node:fs/promises'
+        import { syncBuiltinESMExports } from 'node:module'
+        import { basename } from 'node:path'
+        const rm = fs.rm
+        fs.rm = async (path, options) => {
+          if (basename(path) === 'journal') throw new Error('Cleanup failed.')
+          await rm(path, options)
+        }
+        syncBuiltinESMExports()
+      `,
+      )
+    }
+
     /** ビルド済み CLI の子プロセス */
     const child = spawn(
       process.execPath,
       [
+        ...(failure === 'cleanup'
+          ? ['--import', pathToFileURL(preload).href]
+          : []),
         entry,
         ...(quiet ? ['--quiet'] : []),
         ...(profile ? ['--profile', profile] : []),
@@ -194,6 +215,27 @@ describe('aws-mfa', () => {
       rmSync(buildDirectory, { recursive: true, force: true })
     }
   })
+
+  test.each([false, true])(
+    '回収の延期を通常表示だけで案内する（quiet: %s）',
+    async (quiet) => {
+      // 実行
+      const result = await runCli(join(buildDirectory, 'cli.mjs'), {
+        failure: 'cleanup',
+        quiet,
+      })
+
+      // 検証
+      expect(result.status).toBe(0)
+      expect(result.savedCredentials).toContain(credentials.AccessKeyId)
+      expect(result.savedConfig).toContain('output = json')
+      expect(
+        (result.stdout + result.stderr).includes(
+          'AWS profile recovery file cleanup was deferred until the next run.',
+        ),
+      ).toBe(!quiet)
+    },
+  )
 
   test('前後に空白のある MFA 引数でも認証でき、quiet では成功メッセージが非表示になる', async () => {
     // 準備
