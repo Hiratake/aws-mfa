@@ -22,6 +22,8 @@ type Changes = {
   config: Change
   credentials: Change
   configMode: number | null
+  configModeAfter?: number
+  rollbackConfig?: true
 }
 
 /** ファイル未作成とその他のエラーを区別する */
@@ -173,10 +175,37 @@ export const publishJournal = async (
     })
     await rename(pending, referencePath(file))
   }
+  await writeJournal(journal, changes)
+}
+
+/** メタデータを書き終えてから復旧記録を一度に切り替える */
+const writeJournal = async (journal: ProfileJournal, changes: Changes) => {
   const pending = join(journal.config.directory, 'pending')
   await writeFile(pending, JSON.stringify(changes), { mode: 0o600, flag: 'wx' })
   await rename(pending, journalPath(journal))
 }
+
+/** 認証情報の置き換え前に中止したことを、設定を戻す前に確定する */
+export const recordConfigRollback = async (
+  journal: ProfileJournal,
+  changes: Changes,
+) => {
+  try {
+    await writeJournal(journal, { ...changes, rollbackConfig: true })
+  } catch (error) {
+    throw new ProfileRestoreError(
+      'Failed to record AWS config rollback. The recovery journal was retained.',
+      { cause: error },
+    )
+  }
+}
+
+/** 復旧記録に保存できるファイルモードを確認する */
+const isFileMode = (mode: unknown): mode is number =>
+  typeof mode === 'number' &&
+  Number.isInteger(mode) &&
+  mode >= 0 &&
+  mode <= 0o777
 
 /** 復旧記録が想定する変更前後のハッシュを検証する */
 const isChange = (value: unknown): value is Change => {
@@ -208,27 +237,27 @@ export const recoverJournal = async (journal: ProfileJournal) => {
       config: configChange,
       credentials: credentialsChange,
       configMode,
+      configModeAfter,
+      rollbackConfig,
     } = parse(contents)
     if (
       !isChange(configChange) ||
       !isChange(credentialsChange) ||
+      (configModeAfter !== undefined && !isFileMode(configModeAfter)) ||
+      (rollbackConfig !== undefined && rollbackConfig !== true) ||
       (configChange.before === null
         ? configMode !== null
-        : typeof configMode !== 'number' ||
-          !Number.isInteger(configMode) ||
-          configMode < 0 ||
-          configMode > 0o777)
+        : !isFileMode(configMode))
     )
       throw invalidJournal()
 
     const currentConfig = fingerprint(await readProfileFile(config.file))
-    const currentCredentials = fingerprint(
-      await readProfileFile(credentials.file),
-    )
-    if (
-      currentConfig === configChange.after &&
-      currentCredentials === credentialsChange.before
-    ) {
+    const currentCredentials = rollbackConfig
+      ? undefined
+      : fingerprint(await readProfileFile(credentials.file))
+    const credentialsUncommitted =
+      rollbackConfig || currentCredentials === credentialsChange.before
+    if (currentConfig === configChange.after && credentialsUncommitted) {
       const backup = join(config.directory, 'original')
       if (typeof configMode === 'number') {
         if (fingerprint(await readProfileFile(backup)) !== configChange.before)
@@ -236,9 +265,10 @@ export const recoverJournal = async (journal: ProfileJournal) => {
         await chmod(backup, configMode)
       }
       const info = await ifPresent(() => lstat(config.file))
+      const expectedMode = configModeAfter ?? configMode
       if (
         !info?.isFile() ||
-        (configMode !== null && (info.mode & 0o777) !== configMode) ||
+        (expectedMode !== null && (info.mode & 0o777) !== expectedMode) ||
         fingerprint(await readProfileFile(config.file)) !== currentConfig
       )
         throw new ProfileRestoreError(
@@ -247,11 +277,9 @@ export const recoverJournal = async (journal: ProfileJournal) => {
       if (configMode === null) await unlink(config.file)
       else await rename(backup, config.file)
     } else if (
+      !(currentConfig === configChange.before && credentialsUncommitted) &&
       !(
-        currentConfig === configChange.before &&
-        currentCredentials === credentialsChange.before
-      ) &&
-      !(
+        !rollbackConfig &&
         currentConfig === configChange.after &&
         currentCredentials === credentialsChange.after
       )
