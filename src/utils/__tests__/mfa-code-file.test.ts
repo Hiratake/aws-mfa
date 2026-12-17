@@ -21,10 +21,10 @@ const fakeAws = `
 /** 強制終了するまでコード準備直後で止まるか、代替 AWS CLI を起動する */
 const writer = `
   import fs from 'node:fs/promises';
-  import { execFile } from 'node:child_process';
+  import { spawn } from 'node:child_process';
+  import { once } from 'node:events';
   import { syncBuiltinESMExports } from 'node:module';
   import { setTimeout } from 'node:timers/promises';
-  import { promisify } from 'node:util';
   if (process.argv[1] === 'prepared') {
     fs.rename = async (from) => {
       await fs.writeFile('ready', from);
@@ -33,9 +33,14 @@ const writer = `
     };
     syncBuiltinESMExports();
   }
-  await withMfaCodeFile('012345', (file) => promisify(execFile)(process.execPath, [
-    '--eval', ${JSON.stringify(fakeAws)}, '--', '--token-code', 'file://' + file,
-  ]));
+  await withMfaCodeFile('012345', async (file) => {
+    // Windows でも親だけを終了させるため、該当ケースでは子を独立させる。
+    const child = spawn(process.execPath, [
+      '--eval', ${JSON.stringify(fakeAws)}, '--', '--token-code', 'file://' + file,
+    ], { detached: process.argv[1] === 'orphan', stdio: 'ignore', windowsHide: true });
+    const [status] = await once(child, 'close');
+    if (status !== 0) throw new Error('Fake AWS CLI failed.');
+  });
 `
 
 // ----------------------------------------
@@ -86,6 +91,7 @@ describe('recoverMfaCodeFiles', () => {
         if (stage === 'prepared') {
           await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
         } else {
+          await expect(stat(file)).resolves.toBeDefined()
           await writeFile(join(cwd, 'go'), '')
           await vi.waitFor(async () =>
             expect(await readFile(join(cwd, 'result'), 'utf8')).toBe('012345'),
